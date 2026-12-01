@@ -1,3 +1,4 @@
+import { warn, warningsEnabled } from './dev';
 import { FlatGraph } from './graph';
 import { Schedule } from './schedule';
 import type {
@@ -386,10 +387,16 @@ export class Scheduler<Context = unknown> {
   }
 
   #addEdge(dependency: Dependency<Context>, node: number, before: boolean): void {
+    const target = this.#resolve(dependency, !before);
+
+    if (target === -1) {
+      return;
+    }
+
     if (before) {
-      this.#graph.addEdge(node, this.#resolve(dependency, false));
+      this.#graph.addEdge(node, target);
     } else {
-      this.#graph.addEdge(this.#resolve(dependency, true), node);
+      this.#graph.addEdge(target, node);
     }
   }
 
@@ -401,26 +408,36 @@ export class Scheduler<Context = unknown> {
   }
 
   // Resolves a dependency to the node an edge should attach to. For a tag that
-  // is its start node, or its end node when `end` is set.
+  // is its start node, or its end node when `end` is set. A dependency with no
+  // target yet resolves to -1, so its ordering is skipped until a later build
+  // finds the target.
   #resolve(dependency: Dependency<Context>, end: boolean): number {
     if (typeof dependency === 'function') {
       const definition = this.#definitions.get(dependency);
 
-      if (!definition) {
-        throw new Error('Runnable dependency does not exist');
+      if (definition) {
+        return this.#firstRunnable + definition.index;
       }
 
-      return this.#firstRunnable + definition.index;
+      if (warningsEnabled) {
+        warn('A runnable dependency is not in this scheduler. Its ordering is skipped until it is.');
+      }
+
+      return -1;
     }
 
     if (dependency instanceof Scheduler) {
       const definition = this.#children.get(dependency);
 
-      if (!definition) {
-        throw new Error('Scheduler dependency does not exist');
+      if (definition) {
+        return this.#firstRunnable + definition.index;
       }
 
-      return this.#firstRunnable + definition.index;
+      if (warningsEnabled) {
+        warn('A scheduler dependency is not in this scheduler. Its ordering is skipped until it is.');
+      }
+
+      return -1;
     }
 
     const tag = this.#tagNodes.get(dependency);
@@ -435,7 +452,11 @@ export class Scheduler<Context = unknown> {
       return this.#firstRunnable + definition.index;
     }
 
-    throw new Error(`Dependency ${String(dependency)} does not exist`);
+    if (warningsEnabled) {
+      warn(`Dependency ${String(dependency)} does not exist. Its ordering is skipped until it does.`);
+    }
+
+    return -1;
   }
 
   #assertCanBeAdded(items: ScheduleItem<Context>[]): void {

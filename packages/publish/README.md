@@ -66,7 +66,9 @@ One solution is to arrange updates by a priority number. But this quickly gets b
 
 The most flexible solution is to instead tell the scheduler the dependencies for each update and let it solve for the correct order for us. Any new insertions will respect the already defined dependencies.
 
-Dependencies can be declared before their targets. Directed resolves and validates the complete graph when `build()` is called explicitly or when `run()` encounters deferred changes. An explicit build is useful when you want to validate and publish a new schedule before execution. A successful build atomically replaces `scheduler.schedule`. A failed build leaves the previous schedule unchanged.
+Dependencies can be declared before their targets. Directed resolves and validates the complete graph when `build()` is called explicitly or when `run()` encounters deferred changes. An explicit build is useful when you want to validate and publish a new schedule before execution. A successful build atomically replaces `scheduler.schedule`. A failed build, from a cycle for example, leaves the previous schedule unchanged.
+
+A dependency with no target is not an error. Its ordering is skipped, with a warning in development, and applies on the next build that finds the target. This lets work declare its place before the work it refers to exists, as happens when components mount in any order.
 
 ```js
 scheduler.add(B, { before: A, after: C })
@@ -125,7 +127,7 @@ root.run(state)
 // Executes all of worldB, then all of worldA
 ```
 
-A parent never sees inside a nested scheduler. Dependencies resolve only against the scheduler they are declared in, so work in one unit cannot order itself against work inside another. Changes to a nested scheduler are solved by that scheduler alone and never rebuild its parent. Building the parent validates the whole tree and publishes it together, so a failure anywhere leaves every schedule in the tree unchanged.
+A parent never sees inside a nested scheduler. Dependencies resolve only against the scheduler they are declared in, so work in one unit cannot order itself against work inside another. Such a reference finds no target and is skipped. Changes to a nested scheduler are solved by that scheduler alone and never rebuild its parent. Building the parent validates the whole tree and publishes it together, so a failure anywhere leaves every schedule in the tree unchanged.
 
 A nested scheduler runs with its parent's context when that provides everything it needs. Otherwise give it a context derived from the parent's.
 

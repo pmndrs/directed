@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { Schedule, Scheduler } from '../src';
 
 describe('Scheduler', () => {
@@ -37,6 +37,10 @@ describe('Scheduler', () => {
     dFn.mockClear();
     eFn.mockClear();
     fFn.mockClear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   test('scheduler with a single runnable', () => {
@@ -327,13 +331,22 @@ describe('Scheduler', () => {
     expect(order).toEqual(['C', 'B', 'A']);
   });
 
-  test('validates unresolved dependencies when the schedule is built', () => {
+  test('skips a dependency until its target exists', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const scheduler = new Scheduler();
 
-    scheduler.add(aFn, { after: 'missing' });
+    scheduler.add(aFn);
+    scheduler.add(bFn, { after: 'C' });
+    scheduler.run({});
 
-    expect(() => scheduler.build()).toThrow('Dependency missing does not exist');
-    expect(scheduler.has(aFn)).toBe(true);
+    expect(order).toEqual(['A', 'B']);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Dependency C does not exist'));
+
+    order = [];
+    scheduler.add(cFn, { id: 'C' });
+    scheduler.run({});
+
+    expect(order).toEqual(['A', 'C', 'B']);
   });
 
   test('reports dependency cycles when the schedule is built', () => {
@@ -409,12 +422,13 @@ describe('Scheduler', () => {
 
     const validSchedule = scheduler.schedule;
 
-    scheduler.add(bFn, { after: 'missing' });
+    scheduler.add(bFn, { id: 'B', after: 'C' });
+    scheduler.add(cFn, { id: 'C', after: 'B' });
 
-    expect(() => scheduler.build()).toThrow('Dependency missing does not exist');
+    expect(() => scheduler.build()).toThrow(/cycle/i);
     expect(scheduler.schedule).toBe(validSchedule);
 
-    expect(() => scheduler.run({})).toThrow('Dependency missing does not exist');
+    expect(() => scheduler.run({})).toThrow(/cycle/i);
     expect(scheduler.schedule).toBe(validSchedule);
 
     await validSchedule.run({});
@@ -530,9 +544,10 @@ describe('Scheduler', () => {
     const schedule = world.schedule;
 
     world.add(bFn, { before: aFn });
-    root.add(cFn, { after: 'missing' });
+    root.add(cFn, { id: 'C', after: 'D' });
+    root.add(dFn, { id: 'D', after: 'C' });
 
-    expect(() => root.build()).toThrowError('Dependency missing does not exist');
+    expect(() => root.build()).toThrow(/cycle/i);
     expect(world.schedule).toBe(schedule);
   });
 
@@ -566,10 +581,81 @@ describe('Scheduler', () => {
     const world = new Scheduler();
     const root = new Scheduler();
 
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
     world.add(aFn);
     root.add(world);
-    root.add(bFn, { after: aFn });
+    root.add(bFn, { before: aFn });
+    root.run({});
 
-    expect(() => root.build()).toThrowError('Runnable dependency does not exist');
+    expect(order).toEqual(['A', 'B']);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('A runnable dependency is not in this scheduler')
+    );
+  });
+
+  test('runs work after a tag only once every member has run, in any add order', () => {
+    const adds: ((scheduler: Scheduler) => void)[] = [
+      (scheduler) => scheduler.add(aFn, { tag: 'physics' }),
+      (scheduler) => scheduler.add(new Scheduler().add(bFn), { tag: 'physics' }),
+      (scheduler) => scheduler.add(cFn, { tag: 'physics' }),
+      (scheduler) => scheduler.add(dFn, { after: 'physics' }),
+    ];
+    const orders = [
+      [0, 1, 2, 3],
+      [3, 0, 1, 2],
+      [1, 3, 2, 0],
+      [2, 1, 3, 0],
+    ];
+
+    for (const addOrder of orders) {
+      const scheduler = new Scheduler();
+
+      for (const index of addOrder) {
+        adds[index](scheduler);
+      }
+
+      order = [];
+      scheduler.run({});
+
+      expect(order).toHaveLength(4);
+      expect(order.at(-1)).toBe('D');
+    }
+  });
+
+  test('scopes tags to the scheduler that declares them', () => {
+    const world = new Scheduler();
+    const root = new Scheduler();
+
+    world.add(aFn, { tag: 'render' });
+    world.add(bFn, { before: 'render' });
+
+    root.add(cFn, { tag: 'render' });
+    root.add(world, { after: 'render' });
+    root.add(dFn, { before: 'render' });
+
+    root.run({});
+
+    expect(order).toEqual(['D', 'C', 'B', 'A']);
+    expect(root.hasTag('render')).toBe(true);
+
+    world.add(eFn, { tag: 'ai' });
+
+    expect(root.hasTag('ai')).toBe(false);
+  });
+
+  test('orders nested schedulers with stages', () => {
+    const physics = new Scheduler().add(bFn);
+    const render = new Scheduler().add(cFn);
+    const root = new Scheduler();
+
+    root.createStage(['input', 'physics', 'render']);
+    root.add(render, { tag: 'render' });
+    root.add(physics, { tag: 'physics' });
+    root.add(aFn, { tag: 'input' });
+
+    root.run({});
+
+    expect(order).toEqual(['A', 'B', 'C']);
   });
 });
