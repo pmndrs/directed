@@ -1,8 +1,28 @@
+import type { Scheduler } from './scheduler';
+
 export type SchedulerId = string | symbol;
 
 export type Runnable<Context = unknown> = (context: Context) => void | Promise<void>;
 
-export type Dependency<Context = unknown> = SchedulerId | Runnable<Context>;
+/**
+ * Work that can be added to a scheduler. A scheduler is itself schedulable,
+ * so schedulers compose into larger schedulers as single units.
+ */
+export type Schedulable<Context = unknown> = Runnable<Context> | Scheduler<Context>;
+
+/**
+ * Anything a scheduler holds. A nested scheduler may run with a different
+ * context than its parent.
+ */
+export type ScheduleItem<Context = unknown> = Runnable<Context> | Scheduler<any>;
+
+/**
+ * Resolves when a parent context can run a child scheduler directly, which is
+ * when the parent provides everything the child needs.
+ */
+export type ProvidesContext<Parent, Child> = [Parent] extends [Child] ? unknown : never;
+
+export type Dependency<Context = unknown> = SchedulerId | ScheduleItem<Context>;
 
 export type DependencyList<Context = unknown> = Dependency<Context> | Dependency<Context>[];
 
@@ -17,3 +37,11 @@ export interface AddOptions<Context = unknown> extends OrderingOptions<Context> 
 }
 
 export type AddManyOptions<Context = unknown> = Omit<AddOptions<Context>, 'id'>;
+
+export interface AddSchedulerOptions<
+  Context = unknown,
+  ChildContext = unknown,
+> extends AddOptions<Context> {
+  /** Derives the context the nested scheduler runs with. */
+  context: (context: Context) => ChildContext;
+}

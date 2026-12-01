@@ -1,4 +1,4 @@
-import type { Runnable } from './types';
+import type { Runnable, ScheduleItem } from './types';
 
 /**
  * An immutable execution plan produced by `Scheduler.build()`. Holds the
@@ -6,14 +6,26 @@ import type { Runnable } from './types';
  */
 export class Schedule<Context = unknown> {
   readonly #runnables: readonly Runnable<Context>[];
+  readonly #items: readonly ScheduleItem<Context>[];
 
-  constructor(runnables: readonly Runnable<Context>[] = []) {
-    this.#runnables = Object.freeze([...runnables]);
+  /**
+   * Items name what each runnable executes, so a nested scheduler is listed
+   * as itself rather than as the runnable that calls it.
+   */
+  constructor(
+    runnables: readonly Runnable<Context>[] = [],
+    items: readonly ScheduleItem<Context>[] = runnables
+  ) {
+    // The execution copy stays private and unfrozen. V8 calls through a frozen
+    // array several times slower, so only the public listing is frozen.
+    this.#runnables = runnables.slice();
+    this.#items = Object.freeze(items.slice());
     Object.freeze(this);
   }
 
-  get runnables(): readonly Runnable<Context>[] {
-    return this.#runnables;
+  /** The solved order, with nested schedulers listed as themselves. */
+  get runnables(): readonly ScheduleItem<Context>[] {
+    return this.#items;
   }
 
   /**
@@ -27,7 +39,7 @@ export class Schedule<Context = unknown> {
     for (let i = 0; i < runnables.length; i++) {
       const result = runnables[i](context);
 
-      if (result instanceof Promise) {
+      if (result !== undefined && result instanceof Promise) {
         return this.#finishAsync(result, i + 1, context);
       }
     }

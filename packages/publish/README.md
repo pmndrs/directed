@@ -109,6 +109,30 @@ An array declares a linear chain of stages. Options apply to the chain as a whol
 
 Stages can be declared without visibility of the whole app. `scheduler.createStage('physics', { before: 'update' })` slots physics before update, no matter who declared update.
 
+## Composition
+
+A scheduler is a complete unit. Add one to another and the parent orders it as a single runnable, like a nested state machine. Larger behavior is built by composing small schedulers.
+
+```js
+const worldA = new Scheduler()
+const worldB = new Scheduler()
+
+const root = new Scheduler()
+root.add(worldB)
+root.add(worldA, { after: worldB })
+
+root.run(state)
+// Executes all of worldB, then all of worldA
+```
+
+A parent never sees inside a nested scheduler. Dependencies resolve only against the scheduler they are declared in, so work in one unit cannot order itself against work inside another. Changes to a nested scheduler are solved by that scheduler alone and never rebuild its parent. Building the parent validates the whole tree and publishes it together, so a failure anywhere leaves every schedule in the tree unchanged.
+
+A nested scheduler runs with its parent's context when that provides everything it needs. Otherwise give it a context derived from the parent's.
+
+```js
+root.add(worldA, { context: (frame) => ({ ...frame, world: a }) })
+```
+
 ## API
 
 > [!CAUTION]

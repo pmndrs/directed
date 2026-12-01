@@ -467,4 +467,109 @@ describe('Scheduler', () => {
 
     expect(order).toEqual(['B', 'C', 'A']);
   });
+
+  test('composes schedulers as single units', () => {
+    const worldA = new Scheduler();
+    const worldB = new Scheduler();
+
+    worldA.add(aFn);
+    worldA.add(bFn, { before: aFn });
+    worldB.add(cFn);
+
+    const root = new Scheduler();
+
+    root.add(worldA, { after: worldB });
+    root.add(worldB);
+    root.add(dFn, { after: worldA });
+
+    root.run({});
+
+    expect(order).toEqual(['C', 'B', 'A', 'D']);
+  });
+
+  test('applies changes to a nested scheduler without rebuilding the parent', () => {
+    const world = new Scheduler();
+    const root = new Scheduler();
+
+    world.add(aFn);
+    root.add(world);
+
+    const schedule = root.build();
+
+    world.add(bFn, { before: aFn });
+    root.run({});
+
+    expect(order).toEqual(['B', 'A']);
+    expect(root.schedule).toBe(schedule);
+  });
+
+  test('nests a scheduler that needs less context than its parent provides', () => {
+    const seen: number[] = [];
+    const world = new Scheduler<{ frame: number }>();
+    const root = new Scheduler<{ frame: number; delta: number }>();
+
+    world.add(({ frame }) => {
+      seen.push(frame);
+    });
+    root.add(world);
+    root.add(new Scheduler());
+
+    root.run({ frame: 1, delta: 0 });
+
+    expect(seen).toEqual([1]);
+  });
+
+  test('publishes nothing in the tree when a build fails', () => {
+    const world = new Scheduler();
+    const root = new Scheduler();
+
+    world.add(aFn);
+    root.add(world);
+    root.build();
+
+    const schedule = world.schedule;
+
+    world.add(bFn, { before: aFn });
+    root.add(cFn, { after: 'missing' });
+
+    expect(() => root.build()).toThrowError('Dependency missing does not exist');
+    expect(world.schedule).toBe(schedule);
+  });
+
+  test('lists a nested scheduler as itself', () => {
+    const world = new Scheduler();
+    const root = new Scheduler();
+
+    root.add(world, { id: 'world' });
+    root.add(aFn, { after: 'world' });
+
+    expect(root.getRunnable('world')).toBe(world);
+    expect(root.build().runnables).toEqual([world, aFn]);
+  });
+
+  test('derives the context of a nested scheduler', () => {
+    const seen: string[] = [];
+    const world = new Scheduler<{ world: string }>();
+    const root = new Scheduler<{ frame: number }>();
+
+    world.add((context) => {
+      seen.push(context.world);
+    });
+    root.add(world, { context: ({ frame }) => ({ world: `world-${frame}` }) });
+
+    root.run({ frame: 1 });
+
+    expect(seen).toEqual(['world-1']);
+  });
+
+  test('keeps the contents of a nested scheduler out of reach of its parent', () => {
+    const world = new Scheduler();
+    const root = new Scheduler();
+
+    world.add(aFn);
+    root.add(world);
+    root.add(bFn, { after: aFn });
+
+    expect(() => root.build()).toThrowError('Runnable dependency does not exist');
+  });
 });
