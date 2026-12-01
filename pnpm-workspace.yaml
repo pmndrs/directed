@@ -7,3 +7,4 @@ packages:
   - '.config/*'
   - 'packages/*'
   - 'apps/*'
+  - 'benches'

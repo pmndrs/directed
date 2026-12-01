@@ -31,5 +31,8 @@ dist-ssr
 *.sln
 *.sw?
 
+# bench results
+.labs
+
 # publish
 packages/publish/tests/

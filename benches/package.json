@@ -1,0 +1,17 @@
+{
+  "name": "@directed/benches",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "bench": "labs"
+  },
+  "dependencies": {
+    "@directed/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@config/typescript": "workspace:*",
+    "@pmndrs/labs": "^0.13.2",
+    "@types/node": "^24.13.3"
+  }
+}

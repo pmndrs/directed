@@ -9,9 +9,10 @@
     "build": "pnpm -F directed build",
     "release": "pnpm test && pnpm typecheck && pnpm build && pnpm -F directed publish",
     "test": "pnpm -r --filter=!directed run test",
-    "typecheck": "pnpm -r --filter './packages/*' --filter '!./packages/publish' exec tsc --noEmit",
+    "typecheck": "pnpm -r --filter './packages/*' --filter '!./packages/publish' --filter ./benches exec tsc --noEmit",
     "lint": "oxlint .",
-    "format": "prettier --config .config/prettier/base.json --ignore-path .config/prettier/prettierignore --write ."
+    "format": "prettier --config .config/prettier/base.json --ignore-path .config/prettier/prettierignore --write .",
+    "bench": "pnpm -F @directed/benches bench"
   },
   "packageManager": "pnpm@11.22.0",
   "devDependencies": {
