@@ -1,5 +1,5 @@
 import type { Runnable } from '../execution/types';
-import type { Policy, PolicyList } from './types';
+import type { PolicyList } from './types';
 
 /** Wraps a unit's run in its policies. Without policies the run is returned as is. */
 export function applyPolicies<Context>(
@@ -10,15 +10,13 @@ export function applyPolicies<Context>(
     return run;
   }
 
-  const policies = Array.isArray(policy) ? policy : [policy];
+  if (!Array.isArray(policy)) {
+    return policy(run);
+  }
 
-  for (let i = policies.length - 1; i >= 0; i--) {
-    run = wrap(policies[i], run);
+  for (let i = policy.length - 1; i >= 0; i--) {
+    run = policy[i](run);
   }
 
   return run;
-}
-
-function wrap<Context>(policy: Policy<Context>, run: Runnable<Context>): Runnable<Context> {
-  return (context) => policy(run, context);
 }

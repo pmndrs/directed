@@ -37,7 +37,8 @@ describe('Policies', () => {
     const scheduler = new Scheduler<Frame>();
     const trace =
       (name: string): Policy<Frame> =>
-      (run, context) => {
+      (run) =>
+      (context) => {
         context.order.push(`${name} in`);
         run(context);
         context.order.push(`${name} out`);

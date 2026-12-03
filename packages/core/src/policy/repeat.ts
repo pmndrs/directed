@@ -6,7 +6,7 @@ import type { Policy } from './types';
  * The unit must be synchronous.
  */
 export function repeat<Context>(count: (context: Context) => number): Policy<Context> {
-  return (run, context) => {
+  return (run) => (context) => {
     const times = count(context);
 
     for (let i = 0; i < times; i++) {

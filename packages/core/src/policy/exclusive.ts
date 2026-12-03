@@ -11,7 +11,7 @@ export function exclusive(onError: ErrorHandler): AnyContextPolicy {
     running = false;
   };
 
-  return (run, context) => {
+  return (run) => (context) => {
     if (running) {
       return;
     }

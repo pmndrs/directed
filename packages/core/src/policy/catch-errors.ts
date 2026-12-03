@@ -6,5 +6,5 @@ import type { AnyContextPolicy, ErrorHandler } from './types';
  * running. The frame still waits for an async unit.
  */
 export function catchErrors(onError: ErrorHandler): AnyContextPolicy {
-  return (run, context) => settle(run, context, onError);
+  return (run) => (context) => settle(run, context, onError);
 }
