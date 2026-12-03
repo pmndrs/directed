@@ -1,62 +1,60 @@
-import { warn, warningsEnabled } from './dev';
-import { FlatGraph } from './graph';
-import { Schedule } from './schedule';
+import { Schedule } from './execution/schedule';
+import type { Runnable } from './execution/types';
+import { Solver } from './order/solve';
+import type { SchedulerId } from './order/types';
+import { applyPolicies } from './policy/apply';
+import type { PolicyList } from './policy/types';
 import type {
   AddManyOptions,
   AddOptions,
   AddSchedulerOptions,
-  Dependency,
-  DependencyList,
   OrderingOptions,
   ProvidesContext,
-  Runnable,
   Schedulable,
   ScheduleItem,
-  SchedulerId,
 } from './types';
 
 type Definition<Context> = {
-  runnable: Runnable<Context>;
   item: ScheduleItem<Context>;
+  /** What the schedule executes. The item, wrapped in its policies. */
+  run: Runnable<Context>;
   options?: AddOptions<Context>;
-  /** Position in insertion order. Its graph node is this offset past the tags. */
+  /** Position in declaration order. */
   index: number;
 };
 
-type StageDefinition<Context> = {
-  id: SchedulerId;
-  options?: OrderingOptions<Context>;
-};
+type Solved = Map<Scheduler<any>, Schedule<any, ScheduleItem<any>> | null>;
 
 /**
- * The mutable handle work is declared into. Building a scheduler solves its
- * constraints into an immutable `Schedule`, which `run` executes.
+ * The mutable handle work is declared into, and where the domains meet. Order
+ * solves what is declared into a sequence, policies wrap each unit, and the
+ * resulting `Schedule` executes it.
  *
  * A scheduler is a complete unit. It can be added to another scheduler, which
  * orders it as a single runnable and never sees inside it.
  */
 export class Scheduler<Context = unknown> {
-  #schedule = new Schedule<Context>();
-  readonly #definitions = new Map<Runnable<Context>, Definition<Context>>();
-  // Definitions in insertion order, so solving walks a dense array.
+  #schedule = new Schedule<Context, ScheduleItem<Context>>();
+  readonly #definitions = new Map<ScheduleItem<Context>, Definition<Context>>();
+  // Definitions in declaration order, so solving walks a dense array.
   readonly #list: Definition<Context>[] = [];
-  readonly #stageDefinitions = new Map<SchedulerId, StageDefinition<Context>>();
+  readonly #stages = new Map<SchedulerId, OrderingOptions<Context> | undefined>();
   readonly #ids = new Map<SchedulerId, Definition<Context>>();
-  readonly #children = new Map<Scheduler<any>, Definition<Context>>();
+  readonly #children = new Set<Scheduler<any>>();
   readonly #parents = new Set<Scheduler<any>>();
-
-  // Solve state, reused across builds. Each tag spans two graph nodes, a start
-  // and an end, placed before the runnables.
-  readonly #graph = new FlatGraph();
-  readonly #tagNodes = new Map<SchedulerId, number>();
-  #firstRunnable = 0;
+  readonly #solver = new Solver<ScheduleItem<Context>>({
+    list: this.#list,
+    units: this.#definitions,
+    ids: this.#ids,
+    stages: this.#stages,
+  });
 
   // Dirty means this scheduler has unsolved changes. Stale means it or a
   // scheduler nested in it does. A stale scheduler always has stale ancestors.
   #dirty = false;
   #stale = false;
 
-  get schedule(): Schedule<Context> {
+  get schedule(): Schedule<Context, ScheduleItem<Context>> {
     return this.#schedule;
   }
 
@@ -91,16 +89,15 @@ export class Scheduler<Context = unknown> {
     const mapContext = options && 'context' in options ? options.context : undefined;
 
     for (const item of items) {
-      const runnable = this.#toRunnable(item, mapContext);
       const definition: Definition<Context> = {
-        runnable,
         item,
+        run: this.#toRun(item, mapContext, options?.policy),
         options: this.#copyAddOptions(options),
         index: this.#list.length,
       };
 
       if (item instanceof Scheduler) {
-        this.#children.set(item, definition);
+        this.#children.add(item);
         item.#parents.add(this);
       }
 
@@ -108,7 +105,7 @@ export class Scheduler<Context = unknown> {
         this.#ids.set(id, definition);
       }
 
-      this.#definitions.set(runnable, definition);
+      this.#definitions.set(item, definition);
       this.#list.push(definition);
     }
 
@@ -117,7 +114,7 @@ export class Scheduler<Context = unknown> {
   }
 
   has(item: ScheduleItem<Context>): boolean {
-    return item instanceof Scheduler ? this.#children.has(item) : this.#definitions.has(item);
+    return this.#definitions.has(item);
   }
 
   run(context: Context): void | Promise<void> {
@@ -132,19 +129,18 @@ export class Scheduler<Context = unknown> {
    * Solves this scheduler and every changed scheduler nested in it, then
    * publishes them together. If any of them fails, none are published.
    */
-  build(): Schedule<Context> {
+  build(): Schedule<Context, ScheduleItem<Context>> {
     return this.#publish(this.#solveTree(true));
   }
 
   remove(item: ScheduleItem<Context>): this {
-    const definition =
-      item instanceof Scheduler ? this.#children.get(item) : this.#definitions.get(item);
+    const definition = this.#definitions.get(item);
 
     if (!definition) {
       return this;
     }
 
-    this.#definitions.delete(definition.runnable);
+    this.#definitions.delete(item);
     this.#list.splice(definition.index, 1);
 
     for (let i = definition.index; i < this.#list.length; i++) {
@@ -184,13 +180,13 @@ export class Scheduler<Context = unknown> {
     }
 
     for (let i = 0; i < ids.length; i++) {
-      this.#stageDefinitions.set(ids[i], {
-        id: ids[i],
-        options: this.#copyOrderingOptions({
+      this.#stages.set(
+        ids[i],
+        this.#copyOrderingOptions({
           before: i === ids.length - 1 ? options?.before : undefined,
           after: i === 0 ? options?.after : ids[i - 1],
-        }),
-      });
+        })
+      );
     }
 
     this.#markDirty();
@@ -198,7 +194,7 @@ export class Scheduler<Context = unknown> {
   }
 
   hasTag(id: SchedulerId): boolean {
-    if (this.#stageDefinitions.has(id)) {
+    if (this.#stages.has(id)) {
       return true;
     }
 
@@ -236,11 +232,8 @@ export class Scheduler<Context = unknown> {
 
   // Visits this scheduler and its stale descendants, solving each that has
   // changes. A null entry was visited and found unchanged.
-  #solveTree(
-    force: boolean,
-    solved = new Map<Scheduler<any>, Schedule<any> | null>()
-  ): Map<Scheduler<any>, Schedule<any> | null> {
-    for (const child of this.#children.keys()) {
+  #solveTree(force: boolean, solved: Solved = new Map()): Solved {
+    for (const child of this.#children) {
       if (child.#stale && !solved.has(child)) {
         child.#solveTree(false, solved);
       }
@@ -253,7 +246,7 @@ export class Scheduler<Context = unknown> {
     return solved;
   }
 
-  #publish(solved: Map<Scheduler<any>, Schedule<any> | null>): Schedule<Context> {
+  #publish(solved: Solved): Schedule<Context, ScheduleItem<Context>> {
     for (const [scheduler, schedule] of solved) {
       if (schedule) {
         scheduler.#schedule = schedule;
@@ -266,197 +259,20 @@ export class Scheduler<Context = unknown> {
     return this.#schedule;
   }
 
-  #solve(): Schedule<Context> {
-    const graph = this.#graph;
+  #solve(): Schedule<Context, ScheduleItem<Context>> {
+    const order = this.#solver.solve();
     const list = this.#list;
-
-    try {
-      this.#collectTags();
-
-      const firstRunnable = this.#tagNodes.size * 2;
-      const nodeCount = firstRunnable + list.length;
-
-      this.#firstRunnable = firstRunnable;
-      graph.reset(nodeCount);
-
-      for (let node = 0; node < firstRunnable; node += 2) {
-        graph.addEdge(node, node + 1);
-      }
-
-      for (const { id, options } of this.#stageDefinitions.values()) {
-        const start = this.#tagNodes.get(id)!;
-
-        this.#addOrdering(start, start + 1, options);
-      }
-
-      for (let i = 0; i < list.length; i++) {
-        const options = list[i].options;
-
-        if (!options) {
-          continue;
-        }
-
-        const node = firstRunnable + i;
-
-        this.#addOrdering(node, node, options);
-
-        if (Array.isArray(options.tag)) {
-          for (const id of options.tag) {
-            this.#addMembership(node, id);
-          }
-        } else if (options.tag !== undefined) {
-          this.#addMembership(node, options.tag);
-        }
-      }
-
-      const order = graph.sort();
-      const runnables: Runnable<Context>[] = [];
-      const items: ScheduleItem<Context>[] = [];
-
-      for (let i = 0; i < nodeCount; i++) {
-        const node = order[i];
-
-        if (node >= firstRunnable) {
-          const definition = list[node - firstRunnable];
-
-          runnables.push(definition.runnable);
-          items.push(definition.item);
-        }
-      }
-
-      return new Schedule(runnables, items);
-    } finally {
-      this.#tagNodes.clear();
-    }
-  }
-
-  // Tags exist when implied by membership or declared as stages. Dependency
-  // references never create tags.
-  #collectTags(): void {
-    for (const id of this.#stageDefinitions.keys()) {
-      this.#tagNodes.set(id, this.#tagNodes.size * 2);
-    }
-
-    const list = this.#list;
+    const runnables: Runnable<Context>[] = [];
+    const items: ScheduleItem<Context>[] = [];
 
     for (let i = 0; i < list.length; i++) {
-      const tag = list[i].options?.tag;
+      const definition = list[order[i]];
 
-      if (Array.isArray(tag)) {
-        for (const id of tag) {
-          this.#collectTag(id);
-        }
-      } else if (tag !== undefined) {
-        this.#collectTag(tag);
-      }
-    }
-  }
-
-  #collectTag(id: SchedulerId): void {
-    if (this.#tagNodes.has(id)) {
-      return;
+      runnables.push(definition.run);
+      items.push(definition.item);
     }
 
-    if (this.#ids.has(id)) {
-      throw new Error(`ID ${String(id)} already exists in the schedule`);
-    }
-
-    this.#tagNodes.set(id, this.#tagNodes.size * 2);
-  }
-
-  // A runnable is a single node, so its start and end are the same. A tag
-  // runs from its start node to its end node.
-  #addOrdering(start: number, end: number, options?: OrderingOptions<Context>): void {
-    this.#addEdges(options?.before, end, true);
-    this.#addEdges(options?.after, start, false);
-  }
-
-  #addEdges(dependencies: DependencyList<Context> | undefined, node: number, before: boolean): void {
-    if (dependencies === undefined) {
-      return;
-    }
-
-    if (!Array.isArray(dependencies)) {
-      this.#addEdge(dependencies, node, before);
-      return;
-    }
-
-    for (const dependency of dependencies) {
-      this.#addEdge(dependency, node, before);
-    }
-  }
-
-  #addEdge(dependency: Dependency<Context>, node: number, before: boolean): void {
-    const target = this.#resolve(dependency, !before);
-
-    if (target === -1) {
-      return;
-    }
-
-    if (before) {
-      this.#graph.addEdge(node, target);
-    } else {
-      this.#graph.addEdge(target, node);
-    }
-  }
-
-  #addMembership(node: number, id: SchedulerId): void {
-    const start = this.#tagNodes.get(id)!;
-
-    this.#graph.addEdge(start, node);
-    this.#graph.addEdge(node, start + 1);
-  }
-
-  // Resolves a dependency to the node an edge should attach to. For a tag that
-  // is its start node, or its end node when `end` is set. A dependency with no
-  // target yet resolves to -1, so its ordering is skipped until a later build
-  // finds the target.
-  #resolve(dependency: Dependency<Context>, end: boolean): number {
-    if (typeof dependency === 'function') {
-      const definition = this.#definitions.get(dependency);
-
-      if (definition) {
-        return this.#firstRunnable + definition.index;
-      }
-
-      if (warningsEnabled) {
-        warn('A runnable dependency is not in this scheduler. Its ordering is skipped until it is.');
-      }
-
-      return -1;
-    }
-
-    if (dependency instanceof Scheduler) {
-      const definition = this.#children.get(dependency);
-
-      if (definition) {
-        return this.#firstRunnable + definition.index;
-      }
-
-      if (warningsEnabled) {
-        warn('A scheduler dependency is not in this scheduler. Its ordering is skipped until it is.');
-      }
-
-      return -1;
-    }
-
-    const tag = this.#tagNodes.get(dependency);
-
-    if (tag !== undefined) {
-      return end ? tag + 1 : tag;
-    }
-
-    const definition = this.#ids.get(dependency);
-
-    if (definition) {
-      return this.#firstRunnable + definition.index;
-    }
-
-    if (warningsEnabled) {
-      warn(`Dependency ${String(dependency)} does not exist. Its ordering is skipped until it does.`);
-    }
-
-    return -1;
+    return new Schedule(runnables, items);
   }
 
   #assertCanBeAdded(items: ScheduleItem<Context>[]): void {
@@ -476,7 +292,7 @@ export class Scheduler<Context = unknown> {
   }
 
   #contains(target: Scheduler<any>): boolean {
-    for (const child of this.#children.keys()) {
+    for (const child of this.#children) {
       if (child === target || child.#contains(target)) {
         return true;
       }
@@ -487,22 +303,25 @@ export class Scheduler<Context = unknown> {
 
   // A nested scheduler runs as one runnable of its parent. Changes inside it
   // mark the parent stale, so a run solves them first, but never cause the
-  // parent itself to be solved again.
-  #toRunnable(
+  // parent itself to be solved again. Policies wrap the unit inside any context
+  // mapping, so they see the context the unit runs with.
+  #toRun(
     item: ScheduleItem<Context>,
-    mapContext?: (context: Context) => unknown
+    mapContext?: (context: Context) => unknown,
+    policy?: PolicyList<any>
   ): Runnable<Context> {
     if (!(item instanceof Scheduler)) {
-      return item;
+      return applyPolicies(item, policy);
     }
 
     const child: Scheduler<any> = item;
+    const run = applyPolicies((context) => child.run(context), policy);
 
-    return mapContext ? (context) => child.run(mapContext(context)) : (context) => child.run(context);
+    return mapContext ? (context) => run(mapContext(context)) : run;
   }
 
   #assertIdAvailable(id: SchedulerId): void {
-    if (this.#ids.has(id) || this.#stageDefinitions.has(id)) {
+    if (this.#ids.has(id) || this.#stages.has(id)) {
       throw new Error(`ID ${String(id)} already exists in the schedule`);
     }
   }

@@ -1,3 +1,11 @@
-export { Schedule } from './schedule';
+export { Schedule } from './execution/schedule';
+export type { Runnable } from './execution/types';
+export type { SchedulerId } from './order/types';
+export { catchErrors } from './policy/catch-errors';
+export { detach } from './policy/detach';
+export { exclusive } from './policy/exclusive';
+export { repeat } from './policy/repeat';
+export type { AnyContextPolicy, ErrorHandler, Policy, PolicyList } from './policy/types';
+export { when } from './policy/when';
 export { Scheduler } from './scheduler';
-export * from './types';
+export type * from './types';

@@ -590,7 +590,7 @@ describe('Scheduler', () => {
 
     expect(order).toEqual(['A', 'B']);
     expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('A runnable dependency is not in this scheduler')
+      expect.stringContaining('A dependency is not in this scheduler')
     );
   });
 

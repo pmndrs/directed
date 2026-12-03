@@ -1,8 +1,7 @@
+import type { Runnable } from './execution/types';
+import type { Ordering, Placement, SchedulerId, Target, Targets } from './order/types';
+import type { PolicyList } from './policy/types';
 import type { Scheduler } from './scheduler';
-
-export type SchedulerId = string | symbol;
-
-export type Runnable<Context = unknown> = (context: Context) => void | Promise<void>;
 
 /**
  * Work that can be added to a scheduler. A scheduler is itself schedulable,
@@ -22,26 +21,25 @@ export type ScheduleItem<Context = unknown> = Runnable<Context> | Scheduler<any>
  */
 export type ProvidesContext<Parent, Child> = [Parent] extends [Child] ? unknown : never;
 
-export type Dependency<Context = unknown> = SchedulerId | ScheduleItem<Context>;
+export type Dependency<Context = unknown> = Target<ScheduleItem<Context>>;
 
-export type DependencyList<Context = unknown> = Dependency<Context> | Dependency<Context>[];
+export type DependencyList<Context = unknown> = Targets<ScheduleItem<Context>>;
 
-export interface OrderingOptions<Context = unknown> {
-  before?: DependencyList<Context>;
-  after?: DependencyList<Context>;
-}
+export type OrderingOptions<Context = unknown> = Ordering<ScheduleItem<Context>>;
 
-export interface AddOptions<Context = unknown> extends OrderingOptions<Context> {
+export interface AddOptions<Context = unknown> extends Placement<ScheduleItem<Context>> {
   id?: SchedulerId;
-  tag?: SchedulerId | SchedulerId[];
+  policy?: PolicyList<Context>;
 }
 
 export type AddManyOptions<Context = unknown> = Omit<AddOptions<Context>, 'id'>;
 
-export interface AddSchedulerOptions<
-  Context = unknown,
-  ChildContext = unknown,
-> extends AddOptions<Context> {
+export interface AddSchedulerOptions<Context = unknown, ChildContext = unknown> extends Omit<
+  AddOptions<Context>,
+  'policy'
+> {
   /** Derives the context the nested scheduler runs with. */
   context: (context: Context) => ChildContext;
+  /** Policies see the derived context, the one the nested scheduler runs with. */
+  policy?: PolicyList<ChildContext>;
 }

@@ -1,31 +1,25 @@
-import type { Runnable, ScheduleItem } from './types';
+import type { Runnable } from './types';
 
 /**
- * An immutable execution plan produced by `Scheduler.build()`. Holds the
- * solved order of runnables and executes them against a context.
+ * An immutable sequence of runnables and the loop that executes it. Each
+ * runnable is listed as the unit it runs, so a nested scheduler is listed as
+ * itself rather than as the runnable that calls it.
  */
-export class Schedule<Context = unknown> {
+export class Schedule<Context = unknown, Unit = Runnable<Context>> {
   readonly #runnables: readonly Runnable<Context>[];
-  readonly #items: readonly ScheduleItem<Context>[];
+  readonly #units: readonly Unit[];
 
-  /**
-   * Items name what each runnable executes, so a nested scheduler is listed
-   * as itself rather than as the runnable that calls it.
-   */
-  constructor(
-    runnables: readonly Runnable<Context>[] = [],
-    items: readonly ScheduleItem<Context>[] = runnables
-  ) {
+  constructor(runnables: readonly Runnable<Context>[] = [], units?: readonly Unit[]) {
     // The execution copy stays private and unfrozen. V8 calls through a frozen
     // array several times slower, so only the public listing is frozen.
     this.#runnables = runnables.slice();
-    this.#items = Object.freeze(items.slice());
+    this.#units = Object.freeze((units ?? (runnables as readonly unknown[] as Unit[])).slice());
     Object.freeze(this);
   }
 
-  /** The solved order, with nested schedulers listed as themselves. */
-  get runnables(): readonly ScheduleItem<Context>[] {
-    return this.#items;
+  /** The units in the order they run. */
+  get runnables(): readonly Unit[] {
+    return this.#units;
   }
 
   /**

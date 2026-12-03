@@ -135,7 +135,29 @@ A nested scheduler runs with its parent's context when that provides everything 
 root.add(worldA, { context: (frame) => ({ ...frame, world: a }) })
 ```
 
+## Policies
+
+Order decides where work runs. A policy decides whether it runs, how often, and whether the frame waits for it. Give one, or a list that applies outside in.
+
+```js
+import { when, repeat, catchErrors, detach, exclusive } from 'directed'
+
+scheduler.add(debugDraw, { policy: when((state) => state.debug) })
+scheduler.add(physics, { policy: repeat((state) => state.fixed.steps) })
+root.add(worldA, { policy: catchErrors((error) => report('A', error)) })
+scheduler.add(saveProgress, { policy: detach(console.error) })
+scheduler.add(streamAssets, { policy: exclusive(console.error) })
+```
+
+A skipped unit counts as done, so work after it still runs. Policies read state but never write it. Advance clocks and timers with ordinary work early in the order, so every unit sees the same values for the frame. A policy covers one unit, so to repeat or guard a group, nest it in a scheduler. A policy on a nested scheduler sees the context that scheduler runs with.
+
+A policy is a function that receives the unit's run and the context.
+
+```js
+const when = (test) => (run, state) => (test(state) ? run(state) : undefined)
+```
+
 ## API
 
 > [!CAUTION]
-> Not quite done yet! The mutable API can be found in [Scheduler](packages/core/src/scheduler.ts), and the immutable artifact in [Schedule](packages/core/src/schedule.ts).
+> Not quite done yet! The mutable API can be found in [Scheduler](packages/core/src/scheduler.ts), and the immutable artifact in [Schedule](packages/core/src/execution/schedule.ts). The [glossary](packages/core/glossary.md) maps each domain to its folder.
