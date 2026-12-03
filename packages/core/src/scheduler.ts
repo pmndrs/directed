@@ -19,7 +19,10 @@ type Definition<Context> = {
   item: ScheduleItem<Context>;
   /** What the schedule executes. The item, wrapped in its policies. */
   run: Runnable<Context>;
+  /** Where the unit sits. A copy of its id, tags, ordering and priority. */
   options?: AddOptions<Context>;
+  policy?: PolicyList<any>;
+  context?: (context: Context) => unknown;
   /** Position in declaration order. */
   index: number;
   /** When it was declared, relative to every unit and stage. */
@@ -53,10 +56,17 @@ export class Scheduler<Context = unknown> {
   });
 
   #sequence = 0;
+  // The last solved order, as indices into the list. The buffer is reused, so
+  // a solve allocates no typed array to keep it.
+  #order = new Int32Array(64);
+  #orderLength = 0;
 
-  // Dirty means this scheduler has unsolved changes. Stale means it or a
-  // scheduler nested in it does. A stale scheduler always has stale ancestors.
+  // Dirty means this scheduler has unsolved changes. Relinked means a unit's
+  // policies or context changed, which needs a new schedule but cannot move
+  // anything. Stale means this scheduler or one nested in it has either. A
+  // stale scheduler always has stale ancestors.
   #dirty = false;
+  #relinked = false;
   #stale = false;
 
   get schedule(): Schedule<Context, ScheduleItem<Context>> {
@@ -84,34 +94,19 @@ export class Scheduler<Context = unknown> {
     }
 
     this.#assertCanBeAdded(items);
+    this.#assertPlacement(options);
 
     const id = options && 'id' in options ? options.id : undefined;
-
-    if (id !== undefined) {
-      this.#assertIdAvailable(id);
-
-      if (this.hasTag(id)) {
-        throw new Error(`ID ${String(id)} is already a tag`);
-      }
-    }
-
-    for (const tag of toArray(options?.tag)) {
-      if (this.#ids.has(tag) || tag === id) {
-        throw new Error(`Tag ${String(tag)} is already an ID`);
-      }
-    }
-
-    if (warningsEnabled && options?.priority !== undefined && !Number.isInteger(options.priority)) {
-      warn(`Priority ${options.priority} is not an integer. It is truncated to one.`);
-    }
-
-    const mapContext = options && 'context' in options ? options.context : undefined;
+    const context = options && 'context' in options ? options.context : undefined;
+    const policy = options?.policy;
 
     for (const item of items) {
       const definition: Definition<Context> = {
         item,
-        run: this.#toRun(item, mapContext, options?.policy),
+        run: this.#toRun(item, context, policy),
         options: this.#copyAddOptions(options),
+        policy,
+        context,
         index: this.#list.length,
         sequence: this.#sequence++,
       };
@@ -130,6 +125,67 @@ export class Scheduler<Context = unknown> {
     }
 
     this.#markDirty();
+    return this;
+  }
+
+  /**
+   * Replaces the options of a unit already in the scheduler. The unit keeps its
+   * place in declaration order, so ties do not move. For cycles it counts as
+   * the newest declaration, so an update that would close one is refused.
+   * Changing only policies or context swaps the unit in without solving again.
+   */
+  update(runnable: Runnable<Context>, options?: AddOptions<Context>): this;
+  update<ChildContext>(
+    scheduler: Scheduler<ChildContext> & ProvidesContext<Context, ChildContext>,
+    options?: AddOptions<Context>
+  ): this;
+  update<ChildContext>(
+    scheduler: Scheduler<ChildContext>,
+    options: AddSchedulerOptions<Context, ChildContext>
+  ): this;
+  update(
+    item: ScheduleItem<Context>,
+    options?: AddOptions<Context> | AddSchedulerOptions<Context, any>
+  ): this {
+    const definition = this.#definitions.get(item);
+
+    if (!definition) {
+      throw new Error('Runnable is not in this schedule');
+    }
+
+    this.#assertPlacement(options, definition);
+
+    const placement = this.#copyAddOptions(options);
+
+    if (!samePlacement(definition.options, placement)) {
+      const previousId = definition.options?.id;
+
+      if (previousId !== placement?.id) {
+        if (previousId !== undefined) {
+          this.#ids.delete(previousId);
+        }
+
+        if (placement?.id !== undefined) {
+          this.#ids.set(placement.id, definition);
+        }
+      }
+
+      definition.options = placement;
+      definition.sequence = this.#sequence++;
+      this.#markDirty();
+    }
+
+    const context = options && 'context' in options ? options.context : undefined;
+    const policy = options?.policy;
+
+    if (!sameList(definition.policy, policy) || definition.context !== context) {
+      definition.policy = policy;
+      definition.context = context;
+      definition.run = this.#toRun(item, context, policy);
+      this.#relinked = true;
+      this.#markStale();
+    }
+
     return this;
   }
 
@@ -214,19 +270,7 @@ export class Scheduler<Context = unknown> {
   }
 
   hasTag(id: SchedulerId): boolean {
-    if (this.#stages.has(id)) {
-      return true;
-    }
-
-    for (const { options } of this.#list) {
-      const tag = options?.tag;
-
-      if (tag === id || (Array.isArray(tag) && tag.includes(id))) {
-        return true;
-      }
-    }
-
-    return false;
+    return this.#isTag(id);
   }
 
   getRunnable(id: SchedulerId): ScheduleItem<Context> | undefined {
@@ -260,7 +304,7 @@ export class Scheduler<Context = unknown> {
     }
 
     if (!solved.has(this)) {
-      solved.set(this, force || this.#dirty ? this.#solve() : null);
+      solved.set(this, force || this.#dirty ? this.#solve() : this.#relinked ? this.#link() : null);
     }
 
     return solved;
@@ -271,6 +315,7 @@ export class Scheduler<Context = unknown> {
       if (schedule) {
         scheduler.#schedule = schedule;
         scheduler.#dirty = false;
+        scheduler.#relinked = false;
       }
 
       scheduler.#stale = false;
@@ -281,11 +326,24 @@ export class Scheduler<Context = unknown> {
 
   #solve(): Schedule<Context, ScheduleItem<Context>> {
     const order = this.#solver.solve();
+
+    if (order.length > this.#order.length) {
+      this.#order = new Int32Array(Math.max(order.length, this.#order.length * 2));
+    }
+
+    this.#order.set(order);
+    this.#orderLength = order.length;
+    return this.#link();
+  }
+
+  // Builds a schedule from the last solved order and each unit's current run.
+  #link(): Schedule<Context, ScheduleItem<Context>> {
+    const order = this.#order;
     const list = this.#list;
     const runnables: Runnable<Context>[] = [];
     const items: ScheduleItem<Context>[] = [];
 
-    for (let i = 0; i < order.length; i++) {
+    for (let i = 0; i < this.#orderLength; i++) {
       const definition = list[order[i]];
 
       runnables.push(definition.run);
@@ -340,6 +398,54 @@ export class Scheduler<Context = unknown> {
     return mapContext ? (context) => run(mapContext(context)) : run;
   }
 
+  // Checks that an id and tags collide neither with each other nor with what
+  // is declared. When updating, `self` is the unit whose id and tags are being
+  // replaced, so its own are not collisions.
+  #assertPlacement(
+    options: AddOptions<Context> | AddManyOptions<Context> | undefined,
+    self?: Definition<Context>
+  ): void {
+    const id = options && 'id' in options ? options.id : undefined;
+
+    if (id !== undefined) {
+      const owner = this.#ids.get(id);
+
+      if ((owner && owner !== self) || this.#stages.has(id)) {
+        throw new Error(`ID ${String(id)} already exists in the schedule`);
+      }
+
+      if (this.#isTag(id, self)) {
+        throw new Error(`ID ${String(id)} is already a tag`);
+      }
+    }
+
+    for (const tag of toArray(options?.tag)) {
+      const owner = this.#ids.get(tag);
+
+      if ((owner && owner !== self) || tag === id) {
+        throw new Error(`Tag ${String(tag)} is already an ID`);
+      }
+    }
+
+    if (warningsEnabled && options?.priority !== undefined && !Number.isInteger(options.priority)) {
+      warn(`Priority ${options.priority} is not an integer. It is truncated to one.`);
+    }
+  }
+
+  #isTag(id: SchedulerId, except?: Definition<Context>): boolean {
+    if (this.#stages.has(id)) {
+      return true;
+    }
+
+    for (const definition of this.#list) {
+      if (definition !== except && toArray(definition.options?.tag).includes(id)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   #assertIdAvailable(id: SchedulerId): void {
     if (this.#ids.has(id) || this.#stages.has(id)) {
       throw new Error(`ID ${String(id)} already exists in the schedule`);
@@ -375,4 +481,21 @@ export class Scheduler<Context = unknown> {
 
 function toArray<T>(value: T | T[] | undefined): T[] {
   return value === undefined ? [] : Array.isArray(value) ? value : [value];
+}
+
+function sameList<T>(a: T | T[] | undefined, b: T | T[] | undefined): boolean {
+  const left = toArray(a);
+  const right = toArray(b);
+
+  return left.length === right.length && left.every((value, i) => value === right[i]);
+}
+
+function samePlacement<Context>(a?: AddOptions<Context>, b?: AddOptions<Context>): boolean {
+  return (
+    a?.id === b?.id &&
+    a?.priority === b?.priority &&
+    sameList(a?.tag, b?.tag) &&
+    sameList(a?.before, b?.before) &&
+    sameList(a?.after, b?.after)
+  );
 }

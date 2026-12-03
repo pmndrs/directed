@@ -19,6 +19,7 @@ The `Scheduler` is where the domains meet. Units and constraints are declared in
 - **Unit**: anything added to a scheduler, either a runnable or a nested scheduler.
 - **Scheduler**: the mutable handle units are declared into. It is itself a unit, so schedulers nest. A parent orders a nested scheduler as one unit and never sees inside it.
 - **Build**: solves a scheduler and its changed nested schedulers, and publishes them together.
+- **Update**: replaces a unit's options in place. The unit keeps its position in declaration order, and counts as the newest declaration for cycles. A change to only policies or context swaps the unit in without solving again.
 
 ## Order
 

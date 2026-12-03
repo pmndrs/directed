@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { Schedule, Scheduler } from '../src';
+import { Schedule, Scheduler, when } from '../src';
 
 describe('Scheduler', () => {
   let order: string[] = [];
@@ -693,5 +693,50 @@ describe('Scheduler', () => {
 
     scheduler.run({});
     expect(order).toEqual(['B', 'A']);
+  });
+
+  test('updates a unit in place, keeping its position among ties', () => {
+    const scheduler = new Scheduler();
+
+    scheduler.add(aFn).add(bFn).add(cFn);
+    scheduler.update(bFn, { after: cFn });
+    scheduler.run({});
+    expect(order).toEqual(['A', 'C', 'B']);
+
+    order = [];
+    scheduler.update(bFn, {});
+    scheduler.run({});
+    expect(order).toEqual(['A', 'B', 'C']);
+  });
+
+  test('refuses the update that closes a cycle', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const scheduler = new Scheduler();
+
+    scheduler.add(aFn, { id: 'A' });
+    scheduler.add(bFn, { id: 'B', after: 'A' });
+    scheduler.update(aFn, { id: 'A', after: 'B' });
+    scheduler.run({});
+
+    expect(order).toEqual(['B']);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Unit A would close a cycle'));
+  });
+
+  test('applies a changed policy', () => {
+    const scheduler = new Scheduler();
+
+    scheduler.add(aFn).add(bFn);
+    scheduler.run({});
+
+    order = [];
+    scheduler.update(aFn, { policy: when(() => false) });
+    scheduler.run({});
+    expect(order).toEqual(['B']);
+  });
+
+  test('only updates a unit that was added', () => {
+    const scheduler = new Scheduler();
+
+    expect(() => scheduler.update(aFn, {})).toThrow('Runnable is not in this schedule');
   });
 });

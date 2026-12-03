@@ -70,15 +70,6 @@ Dependencies can be declared before their targets. Directed resolves and validat
 
 A dependency with no target is not an error. Its ordering is skipped, with a warning in development, and applies on the next build that finds the target. This lets work declare its place before the work it refers to exists, as happens when components mount in any order.
 
-Work that would close a cycle is refused, with a warning in development. Everything else builds as if it had never been added, and it is accepted once the cycle is gone.
-
-```js
-scheduler.add(A, { before: B })
-scheduler.add(B, { before: A })
-scheduler.add(C)
-// A -> C, and B is refused
-```
-
 ```js
 scheduler.add(B, { before: A, after: C })
 scheduler.add(A)
@@ -86,6 +77,15 @@ scheduler.add(C)
 
 scheduler.run(state)
 // Executes with the order C -> B -> A
+```
+
+Work that would close a cycle is refused, with a warning in development. Everything else builds as if it had never been added, and it is accepted once the cycle is gone.
+
+```js
+scheduler.add(A, { before: B })
+scheduler.add(B, { before: A })
+scheduler.add(C)
+// A -> C, and B is refused
 ```
 
 Directed takes this a step further by allowing tags to be used as dependencies. This allows you to schedule without needing to know any of the internal functions.
@@ -137,6 +137,17 @@ scheduler.add(A)
 scheduler.add(B, { after: A, priority: 1 })
 // A -> B
 ```
+
+## Updating
+
+Replace a unit's options in place. Options left out are cleared, and the unit keeps its position among ties.
+
+```js
+scheduler.add(A, { after: B })
+scheduler.update(A, { after: C, priority: 1 })
+```
+
+`useScheduler` updates in place when its options change.
 
 ## Composition
 
