@@ -350,13 +350,55 @@ describe('Scheduler', () => {
     expect(order).toEqual(['A', 'C', 'B']);
   });
 
-  test('reports dependency cycles when the schedule is built', () => {
+  test('refuses the unit that closes a cycle and runs the rest', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const scheduler = new Scheduler();
 
     scheduler.add(aFn, { id: 'A', after: 'B' });
     scheduler.add(bFn, { id: 'B', after: 'A' });
+    scheduler.add(cFn);
 
-    expect(() => scheduler.build()).toThrow(/cycle/i);
+    scheduler.run({});
+
+    expect(order).toEqual(['A', 'C']);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Unit B would close a cycle'));
+  });
+
+  test('refuses a newcomer without disturbing the stages it conflicts with', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const scheduler = new Scheduler();
+
+    scheduler.createStage(['input', 'render']);
+    scheduler.add(aFn, { tag: 'input' });
+    scheduler.add(bFn, { tag: 'render' });
+    scheduler.add(cFn, { tag: 'render', before: 'input' });
+
+    scheduler.run({});
+
+    expect(order).toEqual(['A', 'B']);
+  });
+
+  test('runs a refused unit once the cycle is gone', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const scheduler = new Scheduler();
+
+    scheduler.add(aFn, { id: 'A', after: 'B' });
+    scheduler.add(bFn, { id: 'B', after: 'A' });
+    scheduler.run({});
+
+    order = [];
+    scheduler.remove(aFn);
+    scheduler.run({});
+
+    expect(order).toEqual(['B']);
+  });
+
+  test('rejects a tag that is already an ID', () => {
+    const scheduler = new Scheduler();
+
+    scheduler.add(aFn, { id: 'physics' });
+
+    expect(() => scheduler.add(bFn, { tag: 'physics' })).toThrow('Tag physics is already an ID');
   });
 
   test('keeps the canonical schedule unchanged until the scheduler is rebuilt', async () => {
@@ -413,28 +455,6 @@ describe('Scheduler', () => {
     scheduler.add(aFn);
 
     expect(scheduler.build()).toBe(scheduler.schedule);
-  });
-
-  test('keeps the previous canonical schedule when a build fails', async () => {
-    const scheduler = new Scheduler();
-
-    scheduler.add(aFn);
-    scheduler.build();
-
-    const validSchedule = scheduler.schedule;
-
-    scheduler.add(bFn, { id: 'B', after: 'C' });
-    scheduler.add(cFn, { id: 'C', after: 'B' });
-
-    expect(() => scheduler.build()).toThrow(/cycle/i);
-    expect(scheduler.schedule).toBe(validSchedule);
-
-    expect(() => scheduler.run({})).toThrow(/cycle/i);
-    expect(scheduler.schedule).toBe(validSchedule);
-
-    await validSchedule.run({});
-
-    expect(order).toEqual(['A']);
   });
 
   test('unregisters a runnable ID when the runnable is removed', () => {
@@ -532,24 +552,6 @@ describe('Scheduler', () => {
     root.run({ frame: 1, delta: 0 });
 
     expect(seen).toEqual([1]);
-  });
-
-  test('publishes nothing in the tree when a build fails', () => {
-    const world = new Scheduler();
-    const root = new Scheduler();
-
-    world.add(aFn);
-    root.add(world);
-    root.build();
-
-    const schedule = world.schedule;
-
-    world.add(bFn, { before: aFn });
-    root.add(cFn, { id: 'C', after: 'D' });
-    root.add(dFn, { id: 'D', after: 'C' });
-
-    expect(() => root.build()).toThrow(/cycle/i);
-    expect(world.schedule).toBe(schedule);
   });
 
   test('lists a nested scheduler as itself', () => {

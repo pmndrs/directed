@@ -22,6 +22,8 @@ type Definition<Context> = {
   options?: AddOptions<Context>;
   /** Position in declaration order. */
   index: number;
+  /** When it was declared, relative to every unit and stage. */
+  sequence: number;
 };
 
 type Solved = Map<Scheduler<any>, Schedule<any, ScheduleItem<any>> | null>;
@@ -39,7 +41,7 @@ export class Scheduler<Context = unknown> {
   readonly #definitions = new Map<ScheduleItem<Context>, Definition<Context>>();
   // Definitions in declaration order, so solving walks a dense array.
   readonly #list: Definition<Context>[] = [];
-  readonly #stages = new Map<SchedulerId, OrderingOptions<Context> | undefined>();
+  readonly #stages = new Map<SchedulerId, { options?: OrderingOptions<Context>; sequence: number }>();
   readonly #ids = new Map<SchedulerId, Definition<Context>>();
   readonly #children = new Set<Scheduler<any>>();
   readonly #parents = new Set<Scheduler<any>>();
@@ -49,6 +51,8 @@ export class Scheduler<Context = unknown> {
     ids: this.#ids,
     stages: this.#stages,
   });
+
+  #sequence = 0;
 
   // Dirty means this scheduler has unsolved changes. Stale means it or a
   // scheduler nested in it does. A stale scheduler always has stale ancestors.
@@ -85,6 +89,16 @@ export class Scheduler<Context = unknown> {
 
     if (id !== undefined) {
       this.#assertIdAvailable(id);
+
+      if (this.hasTag(id)) {
+        throw new Error(`ID ${String(id)} is already a tag`);
+      }
+    }
+
+    for (const tag of toArray(options?.tag)) {
+      if (this.#ids.has(tag) || tag === id) {
+        throw new Error(`Tag ${String(tag)} is already an ID`);
+      }
     }
 
     if (warningsEnabled && options?.priority !== undefined && !Number.isInteger(options.priority)) {
@@ -99,6 +113,7 @@ export class Scheduler<Context = unknown> {
         run: this.#toRun(item, mapContext, options?.policy),
         options: this.#copyAddOptions(options),
         index: this.#list.length,
+        sequence: this.#sequence++,
       };
 
       if (item instanceof Scheduler) {
@@ -132,7 +147,7 @@ export class Scheduler<Context = unknown> {
 
   /**
    * Solves this scheduler and every changed scheduler nested in it, then
-   * publishes them together. If any of them fails, none are published.
+   * publishes them together.
    */
   build(): Schedule<Context, ScheduleItem<Context>> {
     return this.#publish(this.#solveTree(true));
@@ -185,13 +200,13 @@ export class Scheduler<Context = unknown> {
     }
 
     for (let i = 0; i < ids.length; i++) {
-      this.#stages.set(
-        ids[i],
-        this.#copyOrderingOptions({
+      this.#stages.set(ids[i], {
+        options: this.#copyOrderingOptions({
           before: i === ids.length - 1 ? options?.before : undefined,
           after: i === 0 ? options?.after : ids[i - 1],
-        })
-      );
+        }),
+        sequence: this.#sequence++,
+      });
     }
 
     this.#markDirty();
@@ -270,7 +285,7 @@ export class Scheduler<Context = unknown> {
     const runnables: Runnable<Context>[] = [];
     const items: ScheduleItem<Context>[] = [];
 
-    for (let i = 0; i < list.length; i++) {
+    for (let i = 0; i < order.length; i++) {
       const definition = list[order[i]];
 
       runnables.push(definition.run);
@@ -356,4 +371,8 @@ export class Scheduler<Context = unknown> {
       after: Array.isArray(options.after) ? [...options.after] : options.after,
     };
   }
+}
+
+function toArray<T>(value: T | T[] | undefined): T[] {
+  return value === undefined ? [] : Array.isArray(value) ? value : [value];
 }

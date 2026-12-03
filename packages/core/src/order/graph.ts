@@ -21,6 +21,26 @@ export class FlatGraph {
     return this.#order.length;
   }
 
+  get edgeCount(): number {
+    return this.#edgeCount;
+  }
+
+  /**
+   * The nodes in sorted order. After a sort that placed every node, the first
+   * `nodeCount` entries. It is overwritten by the next sort.
+   */
+  get order(): Int32Array {
+    return this.#order;
+  }
+
+  edgeFrom(index: number): number {
+    return this.#edgeFrom[index];
+  }
+
+  edgeTo(index: number): number {
+    return this.#edgeTo[index];
+  }
+
   /** Clears all edges and sizes the graph to hold nodes `0` to `nodeCount - 1`. */
   reset(nodeCount: number): void {
     this.#nodeCount = nodeCount;
@@ -55,10 +75,11 @@ export class FlatGraph {
    * Sorts the nodes so every edge points forward. Nodes below `firstRanked`
    * are markers, taken the moment they are ready so they never hold a place.
    * The rest wait until ready, then the highest priority goes next and ties go
-   * to the lowest node. Returns a buffer whose first `nodeCount` entries are
-   * the sorted nodes. It is overwritten by the next solve.
+   * to the lowest node. Returns how many nodes were placed, which falls short
+   * of `nodeCount` when there is a cycle. The nodes on a cycle, and those
+   * after it, are never placed.
    */
-  sort(firstRanked = 0, priorities?: Int32Array): Int32Array {
+  sort(firstRanked = 0, priorities?: Int32Array): number {
     const nodeCount = this.#nodeCount;
     const edgeCount = this.#edgeCount;
     const edgeFrom = this.#edgeFrom;
@@ -178,13 +199,7 @@ export class FlatGraph {
       }
     }
 
-    if (sorted !== nodeCount) {
-      throw new Error(
-        'Graph contains a cycle! Please check all dependencies and ensure that there are no circular dependencies.'
-      );
-    }
-
-    return order;
+    return sorted;
   }
 }
 

@@ -18,7 +18,7 @@ The `Scheduler` is where the domains meet. Units and constraints are declared in
 
 - **Unit**: anything added to a scheduler, either a runnable or a nested scheduler.
 - **Scheduler**: the mutable handle units are declared into. It is itself a unit, so schedulers nest. A parent orders a nested scheduler as one unit and never sees inside it.
-- **Build**: solves a scheduler and its changed nested schedulers, and publishes them together or not at all.
+- **Build**: solves a scheduler and its changed nested schedulers, and publishes them together.
 
 ## Order
 
@@ -28,6 +28,7 @@ Solves declarations into a fixed sequence. Never decides whether something runs.
 - **Stage**: a tag with its own ordering.
 - **Dependency**: a before or after constraint naming a unit, id or tag in the same scheduler. One with no target is skipped until it has one.
 - **Priority**: an integer that breaks ties and nothing else. Among the units whose constraints are met, the highest priority runs first, then the one declared first. It never overrides a constraint, and it only compares within one scheduler.
+- **Refusal**: a unit or stage whose ordering would close a cycle is refused. Declarations are accepted in the order they were made, so the one that closes the cycle is refused, and the rest solve as if it had never been made. A refused unit does not run until the cycle is gone.
 
 ## Policy
 
