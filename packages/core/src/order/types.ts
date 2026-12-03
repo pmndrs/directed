@@ -10,8 +10,9 @@ export interface Ordering<Unit> {
   after?: Targets<Unit>;
 }
 
-/** Where a unit sits: its ordering, the tags it belongs to, and its priority. */
+/** Where a unit sits: its name, ordering, tags and priority. */
 export interface Placement<Unit> extends Ordering<Unit> {
+  id?: SchedulerId;
   tag?: SchedulerId | SchedulerId[];
   /**
    * Breaks ties between units whose constraints are met at the same time.

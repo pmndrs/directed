@@ -310,13 +310,13 @@ describe('Scheduler', () => {
 
     scheduler.add(aFn);
 
-    expect(() => scheduler.add(aFn)).toThrow('Runnable already exists in schedule');
+    expect(() => scheduler.add(aFn)).toThrow('Unit already exists in this scheduler');
   });
 
   test('does not allow duplicate runnables in a group', () => {
     const scheduler = new Scheduler();
 
-    expect(() => scheduler.add([aFn, aFn])).toThrow('A runnable can only be added once');
+    expect(() => scheduler.add([aFn, aFn])).toThrow('A unit can only be added once');
     expect(scheduler.has(aFn)).toBe(false);
   });
 
@@ -737,6 +737,6 @@ describe('Scheduler', () => {
   test('only updates a unit that was added', () => {
     const scheduler = new Scheduler();
 
-    expect(() => scheduler.update(aFn, {})).toThrow('Runnable is not in this schedule');
+    expect(() => scheduler.update(aFn, {})).toThrow('Unit is not in this scheduler');
   });
 });

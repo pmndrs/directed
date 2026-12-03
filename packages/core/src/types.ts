@@ -1,5 +1,5 @@
 import type { Runnable } from './execution/types';
-import type { Ordering, Placement, SchedulerId, Target, Targets } from './order/types';
+import type { Ordering, Placement, Target, Targets } from './order/types';
 import type { PolicyList } from './policy/types';
 import type { Scheduler } from './scheduler';
 
@@ -28,7 +28,6 @@ export type DependencyList<Context = unknown> = Targets<ScheduleItem<Context>>;
 export type OrderingOptions<Context = unknown> = Ordering<ScheduleItem<Context>>;
 
 export interface AddOptions<Context = unknown> extends Placement<ScheduleItem<Context>> {
-  id?: SchedulerId;
   policy?: PolicyList<Context>;
 }
 

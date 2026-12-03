@@ -165,7 +165,7 @@ root.run(state)
 // Executes all of worldB, then all of worldA
 ```
 
-A parent never sees inside a nested scheduler. Dependencies resolve only against the scheduler they are declared in, so work in one unit cannot order itself against work inside another. Such a reference finds no target and is skipped. Changes to a nested scheduler are solved by that scheduler alone and never rebuild its parent. Building the parent solves the whole tree and publishes it together.
+A parent never sees inside a nested scheduler. Dependencies resolve only against the scheduler they are declared in, so work in one unit cannot order itself against work inside another. Such a reference finds no target and is skipped. Changes to a nested scheduler are solved by that scheduler alone and never rebuild its parent. Building the parent also solves every changed scheduler nested in it.
 
 A nested scheduler runs with its parent's context when that provides everything it needs. Otherwise give it a context derived from the parent's.
 

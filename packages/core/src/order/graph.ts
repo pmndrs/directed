@@ -21,24 +21,12 @@ export class FlatGraph {
     return this.#order.length;
   }
 
-  get edgeCount(): number {
-    return this.#edgeCount;
-  }
-
   /**
    * The nodes in sorted order. After a sort that placed every node, the first
    * `nodeCount` entries. It is overwritten by the next sort.
    */
   get order(): Int32Array {
     return this.#order;
-  }
-
-  edgeFrom(index: number): number {
-    return this.#edgeFrom[index];
-  }
-
-  edgeTo(index: number): number {
-    return this.#edgeTo[index];
   }
 
   /** Clears all edges and sizes the graph to hold nodes `0` to `nodeCount - 1`. */
