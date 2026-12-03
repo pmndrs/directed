@@ -14,14 +14,17 @@ export interface Declarations<Unit> {
 }
 
 /**
- * Solves declarations into a sequence of units. Tags exist when implied by
- * membership or declared as stages, and each spans two graph nodes, a start
- * and an end, placed before the units. Buffers are reused across solves.
+ * Solves declarations into a sequence of units. Among the units whose
+ * constraints are met, the highest priority runs first, then the one declared
+ * first. Tags exist when implied by membership or declared as stages, and each
+ * spans two marker nodes, a start and an end, placed before the units. Buffers
+ * are reused across solves.
  */
 export class Solver<Unit> {
   readonly #declarations: Declarations<Unit>;
   readonly #graph = new FlatGraph();
   readonly #tags = new Map<SchedulerId, number>();
+  #priorities = new Int32Array(64);
   #firstUnit = 0;
 
   constructor(declarations: Declarations<Unit>) {
@@ -55,6 +58,8 @@ export class Solver<Unit> {
         this.#addOrdering(start, start + 1, options);
       }
 
+      let ranked = false;
+
       for (let i = 0; i < list.length; i++) {
         const options = list[i].options;
 
@@ -63,6 +68,10 @@ export class Solver<Unit> {
         }
 
         const node = firstUnit + i;
+
+        if (options.priority) {
+          ranked = true;
+        }
 
         this.#addOrdering(node, node, options);
 
@@ -77,7 +86,7 @@ export class Solver<Unit> {
 
       // Tag nodes are dropped and unit nodes become unit indices. The write
       // index never passes the read index, so this compacts in place.
-      const order = graph.sort();
+      const order = graph.sort(firstUnit, ranked ? this.#rank(firstUnit) : undefined);
       let count = 0;
 
       for (let i = 0; i < nodeCount; i++) {
@@ -92,6 +101,24 @@ export class Solver<Unit> {
     } finally {
       this.#tags.clear();
     }
+  }
+
+  // Priorities by graph node. Only filled when some unit has one, so a solve
+  // without priorities never pays for them.
+  #rank(firstUnit: number): Int32Array {
+    const list = this.#declarations.list;
+
+    if (firstUnit + list.length > this.#priorities.length) {
+      this.#priorities = new Int32Array(this.#graph.capacity);
+    }
+
+    const priorities = this.#priorities;
+
+    for (let i = 0; i < list.length; i++) {
+      priorities[firstUnit + i] = list[i].options?.priority ?? 0;
+    }
+
+    return priorities;
   }
 
   #collectTags(): void {

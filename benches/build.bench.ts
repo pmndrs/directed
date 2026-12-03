@@ -43,4 +43,19 @@ group('build 1k runnables @build', () => {
     assert.equal(result, 1000);
     return result;
   });
+
+  bench('4 stages, mixed priorities', function* () {
+    const stages = ['input', 'physics', 'update', 'render'];
+    const scheduler = new Scheduler<Counter>().createStage(stages);
+    const runnables = counters(1000);
+
+    for (let i = 0; i < runnables.length; i++) {
+      scheduler.add(runnables[i], { tag: stages[i % stages.length], priority: i % 7 });
+    }
+
+    const result = yield () => scheduler.build().runnables.length;
+
+    assert.equal(result, 1000);
+    return result;
+  });
 });

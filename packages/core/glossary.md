@@ -27,6 +27,7 @@ Solves declarations into a fixed sequence. Never decides whether something runs.
 - **Tag**: a named group, created by giving a unit membership. Ordering against a tag binds every member.
 - **Stage**: a tag with its own ordering.
 - **Dependency**: a before or after constraint naming a unit, id or tag in the same scheduler. One with no target is skipped until it has one.
+- **Priority**: an integer that breaks ties and nothing else. Among the units whose constraints are met, the highest priority runs first, then the one declared first. It never overrides a constraint, and it only compares within one scheduler.
 
 ## Policy
 

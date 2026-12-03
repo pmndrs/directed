@@ -1,3 +1,4 @@
+import { warn, warningsEnabled } from './dev';
 import { Schedule } from './execution/schedule';
 import type { Runnable } from './execution/types';
 import { Solver } from './order/solve';
@@ -84,6 +85,10 @@ export class Scheduler<Context = unknown> {
 
     if (id !== undefined) {
       this.#assertIdAvailable(id);
+    }
+
+    if (warningsEnabled && options?.priority !== undefined && !Number.isInteger(options.priority)) {
+      warn(`Priority ${options.priority} is not an integer. It is truncated to one.`);
     }
 
     const mapContext = options && 'context' in options ? options.context : undefined;
@@ -337,6 +342,7 @@ export class Scheduler<Context = unknown> {
       ...this.#copyOrderingOptions(options),
       ...('id' in options ? { id: options.id } : {}),
       tag: Array.isArray(options.tag) ? [...options.tag] : options.tag,
+      priority: options.priority,
     };
   }
 

@@ -12,17 +12,26 @@ export class FlatGraph {
   #targets = new Int32Array(64);
   #offsets = new Int32Array(65);
   #inDegree = new Int32Array(64);
-  #queue = new Int32Array(64);
+  #order = new Int32Array(64);
+  #ready = new Int32Array(64);
+  #readyBits = new Int32Array(3);
+
+  /** How many nodes the buffers hold before they grow. */
+  get capacity(): number {
+    return this.#order.length;
+  }
 
   /** Clears all edges and sizes the graph to hold nodes `0` to `nodeCount - 1`. */
   reset(nodeCount: number): void {
     this.#nodeCount = nodeCount;
     this.#edgeCount = 0;
 
-    if (nodeCount > this.#queue.length) {
-      const capacity = grow(this.#queue.length, nodeCount);
+    if (nodeCount > this.#order.length) {
+      const capacity = grow(this.#order.length, nodeCount);
 
-      this.#queue = new Int32Array(capacity);
+      this.#order = new Int32Array(capacity);
+      this.#ready = new Int32Array(capacity);
+      this.#readyBits = new Int32Array((capacity >> 5) + 1);
       this.#inDegree = new Int32Array(capacity);
       this.#offsets = new Int32Array(capacity + 1);
     }
@@ -43,18 +52,21 @@ export class FlatGraph {
   }
 
   /**
-   * Sorts the nodes so every edge points forward. Ties keep node order and are
-   * broken first in, first out. Returns a buffer whose first `nodeCount`
-   * entries are the sorted nodes. It is overwritten by the next solve.
+   * Sorts the nodes so every edge points forward. Nodes below `firstRanked`
+   * are markers, taken the moment they are ready so they never hold a place.
+   * The rest wait until ready, then the highest priority goes next and ties go
+   * to the lowest node. Returns a buffer whose first `nodeCount` entries are
+   * the sorted nodes. It is overwritten by the next solve.
    */
-  sort(): Int32Array {
+  sort(firstRanked = 0, priorities?: Int32Array): Int32Array {
     const nodeCount = this.#nodeCount;
     const edgeCount = this.#edgeCount;
     const edgeFrom = this.#edgeFrom;
     const edgeTo = this.#edgeTo;
     const offsets = this.#offsets;
     const inDegree = this.#inDegree;
-    const queue = this.#queue;
+    const order = this.#order;
+    const ready = this.#ready;
 
     if (edgeCount > this.#targets.length) {
       this.#targets = new Int32Array(grow(this.#targets.length, edgeCount));
@@ -76,43 +88,170 @@ export class FlatGraph {
       offsets[i + 1] += offsets[i];
     }
 
-    // The queue is free until the sort starts, so it serves as the write
-    // cursor for each row. Rows fill in insertion order.
-    queue.set(offsets.subarray(0, nodeCount));
+    // The order buffer is free until the sort starts, so it serves as the
+    // write cursor for each row. Rows fill in insertion order.
+    order.set(offsets.subarray(0, nodeCount));
 
     for (let i = 0; i < edgeCount; i++) {
-      targets[queue[edgeFrom[i]]++] = edgeTo[i];
+      targets[order[edgeFrom[i]]++] = edgeTo[i];
     }
 
-    let tail = 0;
+    // Ready markers are stacked at the front of the ready buffer. Ready ranked
+    // nodes wait in a bitset when every priority is equal, so the lowest set
+    // bit goes next, or else in a heap at the back of the ready buffer. The
+    // stack and heap never meet, since together they hold each node once.
+    const bits = this.#readyBits;
+    const byIndex = priorities === undefined;
+    const back = ready.length - 1;
+    let markers = 0;
+    let waiting = 0;
+    let lowWord = 0;
+    let sorted = 0;
+
+    if (byIndex) {
+      bits.fill(0, 0, (nodeCount >> 5) + 1);
+    }
 
     for (let node = 0; node < nodeCount; node++) {
-      if (inDegree[node] === 0) {
-        queue[tail++] = node;
+      if (inDegree[node] !== 0) {
+        continue;
+      }
+
+      if (node < firstRanked) {
+        ready[markers++] = node;
+      } else if (byIndex) {
+        bits[node >> 5] |= 1 << (node & 31);
+        waiting++;
+      } else {
+        push(ready, back, waiting++, node, priorities);
       }
     }
 
-    for (let head = 0; head < tail; head++) {
-      const node = queue[head];
+    while (markers > 0 || waiting > 0) {
+      let node: number;
+
+      if (markers > 0) {
+        node = ready[--markers];
+      } else if (byIndex) {
+        let word = bits[lowWord];
+
+        while (word === 0) {
+          word = bits[++lowWord];
+        }
+
+        const bit = word & -word;
+
+        bits[lowWord] = word ^ bit;
+        node = (lowWord << 5) + 31 - Math.clz32(bit);
+        waiting--;
+      } else {
+        node = ready[back];
+        ready[back] = ready[back - --waiting];
+        siftDown(ready, back, waiting, priorities);
+      }
+
+      order[sorted++] = node;
+
       const end = offsets[node + 1];
 
       for (let i = offsets[node]; i < end; i++) {
         const target = targets[i];
 
-        if (--inDegree[target] === 0) {
-          queue[tail++] = target;
+        if (--inDegree[target] !== 0) {
+          continue;
+        }
+
+        if (target < firstRanked) {
+          ready[markers++] = target;
+        } else if (byIndex) {
+          const word = target >> 5;
+
+          bits[word] |= 1 << (target & 31);
+          waiting++;
+
+          if (word < lowWord) {
+            lowWord = word;
+          }
+        } else {
+          push(ready, back, waiting++, target, priorities);
         }
       }
     }
 
-    if (tail !== nodeCount) {
+    if (sorted !== nodeCount) {
       throw new Error(
         'Graph contains a cycle! Please check all dependencies and ensure that there are no circular dependencies.'
       );
     }
 
-    return queue;
+    return order;
   }
+}
+
+// A binary heap stored backwards from `back`, so slot `i` lives at
+// `heap[back - i]`. The root is the node that goes next.
+
+function goesFirst(a: number, b: number, priorities: Int32Array): boolean {
+  const difference = priorities[a] - priorities[b];
+
+  return difference === 0 ? a < b : difference > 0;
+}
+
+function push(
+  heap: Int32Array,
+  back: number,
+  size: number,
+  node: number,
+  priorities: Int32Array
+): void {
+  let slot = size;
+
+  while (slot > 0) {
+    const parent = (slot - 1) >> 1;
+    const above = heap[back - parent];
+
+    if (!goesFirst(node, above, priorities)) {
+      break;
+    }
+
+    heap[back - slot] = above;
+    slot = parent;
+  }
+
+  heap[back - slot] = node;
+}
+
+function siftDown(heap: Int32Array, back: number, size: number, priorities: Int32Array): void {
+  if (size === 0) {
+    return;
+  }
+
+  const node = heap[back];
+  let slot = 0;
+
+  while (true) {
+    const left = 2 * slot + 1;
+
+    if (left >= size) {
+      break;
+    }
+
+    const right = left + 1;
+    let child = left;
+
+    if (right < size && goesFirst(heap[back - right], heap[back - left], priorities)) {
+      child = right;
+    }
+
+    if (!goesFirst(heap[back - child], node, priorities)) {
+      break;
+    }
+
+    heap[back - slot] = heap[back - child];
+    slot = child;
+  }
+
+  heap[back - slot] = node;
 }
 
 function grow(capacity: number, required: number): number {

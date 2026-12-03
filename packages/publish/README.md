@@ -111,6 +111,24 @@ An array declares a linear chain of stages. Options apply to the chain as a whol
 
 Stages can be declared without visibility of the whole app. `scheduler.createStage('physics', { before: 'update' })` slots physics before update, no matter who declared update.
 
+## Priority
+
+Priority breaks ties between work that is free to run. Higher goes first.
+
+```js
+scheduler.add(A)
+scheduler.add(B, { priority: 1 })
+// B -> A
+```
+
+It never overrides a constraint.
+
+```js
+scheduler.add(A)
+scheduler.add(B, { after: A, priority: 1 })
+// A -> B
+```
+
 ## Composition
 
 A scheduler is a complete unit. Add one to another and the parent orders it as a single runnable, like a nested state machine. Larger behavior is built by composing small schedulers.

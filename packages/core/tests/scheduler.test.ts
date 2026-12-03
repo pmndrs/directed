@@ -212,7 +212,8 @@ describe('Scheduler', () => {
     expect(dFn).toBeCalledTimes(1);
     expect(eFn).toBeCalledTimes(1);
 
-    expect(order).toEqual(['C', 'A', 'E', 'B', 'D']);
+    // B and E are both ready once A runs, so declaration order decides.
+    expect(order).toEqual(['C', 'A', 'B', 'E', 'D']);
   });
 
   test('orders tags with stages', () => {
@@ -657,5 +658,38 @@ describe('Scheduler', () => {
     root.run({});
 
     expect(order).toEqual(['A', 'B', 'C']);
+  });
+
+  test('breaks ties by priority, then by declaration order', () => {
+    const scheduler = new Scheduler();
+
+    scheduler.add(aFn, { priority: -1 });
+    scheduler.add(bFn);
+    scheduler.add(cFn, { priority: 1 });
+    scheduler.add(dFn);
+
+    scheduler.run({});
+    expect(order).toEqual(['C', 'B', 'D', 'A']);
+  });
+
+  test('never lets priority override a constraint', () => {
+    const scheduler = new Scheduler();
+
+    scheduler.add(aFn);
+    scheduler.add(bFn, { after: aFn, priority: 10 });
+    scheduler.add(cFn, { priority: 5 });
+
+    scheduler.run({});
+    expect(order).toEqual(['C', 'A', 'B']);
+  });
+
+  test('ranks tagged units by priority like any other', () => {
+    const scheduler = new Scheduler();
+
+    scheduler.add(aFn, { priority: 1 });
+    scheduler.add(bFn, { tag: 'physics', priority: 10 });
+
+    scheduler.run({});
+    expect(order).toEqual(['B', 'A']);
   });
 });
