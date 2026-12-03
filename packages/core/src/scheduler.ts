@@ -1,6 +1,7 @@
 import { Schedule } from './execution/schedule';
 import type { Runnable } from './execution/types';
-import { Declarations, toArray, type Declared } from './order/declarations';
+import { sameList, toArray } from './list';
+import { Declarations, type Declared } from './order/declarations';
 import { Solver } from './order/solve';
 import type { SchedulerId } from './order/types';
 import { applyPolicies } from './policy/apply';
@@ -132,7 +133,7 @@ export class Scheduler<Context = unknown> {
     const context = options && 'context' in options ? options.context : undefined;
     const policy = options?.policy;
 
-    if (!samePolicies(definition.policy, policy) || definition.context !== context) {
+    if (!sameList(definition.policy, policy) || definition.context !== context) {
       definition.policy = policy;
       definition.context = context;
       definition.run = this.#toRun(item, context, policy);
@@ -296,11 +297,4 @@ export class Scheduler<Context = unknown> {
 
     return mapContext ? (context) => run(mapContext(context)) : run;
   }
-}
-
-function samePolicies(a?: PolicyList<any>, b?: PolicyList<any>): boolean {
-  const left = toArray(a);
-  const right = toArray(b);
-
-  return left.length === right.length && left.every((policy, i) => policy === right[i]);
 }

@@ -1,4 +1,5 @@
 import { warn, warningsEnabled } from '../dev';
+import { sameList, toArray } from '../list';
 import type { Ordering, Placement, SchedulerId } from './types';
 
 /** A declared unit, as Order sees it. */
@@ -87,16 +88,15 @@ export class Declarations<
    * newest declaration. Returns false when nothing changed.
    */
   update(entry: Entry, placement: Placement<Unit> | undefined): boolean {
-    this.#check(placement, entry);
-
-    const next = copyPlacement(placement);
-
-    if (samePlacement(entry.placement, next)) {
+    // An unchanged placement was already checked and copied, so this path,
+    // which React takes on every render, allocates nothing.
+    if (samePlacement(entry.placement, placement)) {
       return false;
     }
 
+    this.#check(placement, entry);
     this.#unregister(entry);
-    entry.placement = next;
+    entry.placement = copyPlacement(placement);
     entry.sequence = this.#sequence++;
     this.#register(entry);
     return true;
@@ -239,19 +239,8 @@ export class Declarations<
   }
 }
 
-export function toArray<T>(value: T | T[] | undefined): T[] {
-  return value === undefined ? [] : Array.isArray(value) ? value : [value];
-}
-
 function copyList<T>(value: T | T[] | undefined): T | T[] | undefined {
   return Array.isArray(value) ? [...value] : value;
-}
-
-function sameList<T>(a: T | T[] | undefined, b: T | T[] | undefined): boolean {
-  const left = toArray(a);
-  const right = toArray(b);
-
-  return left.length === right.length && left.every((value, i) => value === right[i]);
 }
 
 function copyOrdering<Unit>(options?: Ordering<Unit>): Ordering<Unit> | undefined {
