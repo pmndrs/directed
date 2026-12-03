@@ -1,5 +1,5 @@
 import type { Runnable } from './execution/types';
-import type { Ordering, Placement, Target, Targets } from './order/types';
+import type { Ordering, Placement, StagePlacement, Target, Targets } from './order/types';
 import type { PolicyList } from './policy/types';
 import type { Scheduler } from './scheduler';
 
@@ -32,6 +32,14 @@ export interface AddOptions<Context = unknown> extends Placement<ScheduleItem<Co
 }
 
 export type AddManyOptions<Context = unknown> = Omit<AddOptions<Context>, 'id'>;
+
+export interface StageOptions<Context = unknown> extends StagePlacement<ScheduleItem<Context>> {
+  /**
+   * Policies for the stage as a block. The stage runs as one unit, so a policy
+   * that repeats it repeats all of its work, uninterrupted.
+   */
+  policy?: PolicyList<Context>;
+}
 
 export interface AddSchedulerOptions<Context = unknown, ChildContext = unknown> extends Omit<
   AddOptions<Context>,

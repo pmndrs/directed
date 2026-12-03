@@ -2,7 +2,7 @@ import { Schedule } from './execution/schedule';
 import type { Runnable } from './execution/types';
 import { sameList, toArray } from './list';
 import { Declarations, type Declared } from './order/declarations';
-import { Solver } from './order/solve';
+import { Solver, isStageStart, stageOf } from './order/solve';
 import type { SchedulerId } from './order/types';
 import { applyPolicies } from './policy/apply';
 import type { PolicyList } from './policy/types';
@@ -10,7 +10,7 @@ import type {
   AddManyOptions,
   AddOptions,
   AddSchedulerOptions,
-  OrderingOptions,
+  StageOptions,
   ProvidesContext,
   Schedulable,
   ScheduleItem,
@@ -34,6 +34,7 @@ interface Definition<Context> extends Declared<ScheduleItem<Context>> {
  */
 export class Scheduler<Context = unknown> {
   #schedule = new Schedule<Context, ScheduleItem<Context>>();
+  readonly #stagePolicies = new Map<SchedulerId, PolicyList<Context>>();
   readonly #declarations = new Declarations<ScheduleItem<Context>, Definition<Context>>();
   readonly #solver = new Solver(this.#declarations);
   readonly #children = new Set<Scheduler<any>>();
@@ -83,7 +84,10 @@ export class Scheduler<Context = unknown> {
         item,
         placement: undefined,
         index: 0,
+        position: 0,
         sequence: 0,
+        solveStamp: 0,
+        solveIndex: 0,
         run: this.#toRun(item, context, policy),
         policy,
         context,
@@ -150,15 +154,22 @@ export class Scheduler<Context = unknown> {
 
   run(context: Context): void | Promise<void> {
     if (this.#stale) {
-      this.#refresh(false);
+      this.#refresh();
     }
 
     return this.#schedule.run(context);
   }
 
-  /** Solves this scheduler and every changed scheduler nested in it. */
+  /**
+   * Solves whatever changed in this scheduler and the schedulers nested in it,
+   * and returns the schedule. With no changes it solves nothing, since the
+   * result would be the same.
+   */
   build(): Schedule<Context, ScheduleItem<Context>> {
-    this.#refresh(true);
+    if (this.#stale) {
+      this.#refresh();
+    }
+
     return this.#schedule;
   }
 
@@ -177,19 +188,72 @@ export class Scheduler<Context = unknown> {
   }
 
   /**
-   * Declares a stage. A stage is a tag with declared ordering: its before and
-   * after constraints apply to every member, including members added later.
-   * An array declares a linear chain of stages, with the options applying to
-   * the chain as a whole.
+   * Declares a stage: an ordered block of work that runs uninterrupted. Work
+   * joins it with the `stage` option, and stages nest the same way. Its before
+   * and after constraints apply to the stage as a whole, and its policies to
+   * its work as one unit. An array declares a chain of stages: the ordering
+   * applies to the chain as a whole, and everything else to each stage in it.
    */
-  createStage(idOrIds: SchedulerId | SchedulerId[], options?: OrderingOptions<Context>): this {
-    this.#declarations.addStages(toArray(idOrIds), options);
+  createStage(idOrIds: SchedulerId | SchedulerId[], options?: StageOptions<Context>): this {
+    const ids = toArray(idOrIds);
+
+    this.#declarations.addStages(ids, options);
+
+    if (options?.policy !== undefined) {
+      for (const id of ids) {
+        this.#stagePolicies.set(id, options.policy);
+      }
+    }
+
     this.#markDirty();
+    return this;
+  }
+
+  /**
+   * Replaces a stage's options. It keeps its place in declaration order, so
+   * ties do not move, and counts as the newest declaration for cycles. Changing
+   * only its policies swaps the stage in without solving again.
+   */
+  updateStage(id: SchedulerId, options?: StageOptions<Context>): this {
+    if (this.#declarations.updateStage(id, options)) {
+      this.#markDirty();
+    }
+
+    const policy = options?.policy;
+
+    if (!sameList(this.#stagePolicies.get(id), policy)) {
+      if (policy === undefined) {
+        this.#stagePolicies.delete(id);
+      } else {
+        this.#stagePolicies.set(id, policy);
+      }
+
+      this.#relinked = true;
+      this.#markStale();
+    }
+
+    return this;
+  }
+
+  /**
+   * Removes a stage. Work that named it runs outside any stage until a stage
+   * of that name is declared again.
+   */
+  removeStage(id: SchedulerId): this {
+    if (this.#declarations.removeStage(id)) {
+      this.#stagePolicies.delete(id);
+      this.#markDirty();
+    }
+
     return this;
   }
 
   hasTag(id: SchedulerId): boolean {
     return this.#declarations.isTag(id);
+  }
+
+  hasStage(id: SchedulerId): boolean {
+    return this.#declarations.isStage(id);
   }
 
   getRunnable(id: SchedulerId): ScheduleItem<Context> | undefined {
@@ -216,14 +280,14 @@ export class Scheduler<Context = unknown> {
   // Refreshes the stale schedulers nested in this one, then this one. Each
   // publishes its own schedule. A scheduler shared by two parents is fresh by
   // the time the second one reaches it.
-  #refresh(force: boolean): void {
+  #refresh(): void {
     for (const child of this.#children) {
       if (child.#stale) {
-        child.#refresh(false);
+        child.#refresh();
       }
     }
 
-    if (force || this.#dirty) {
+    if (this.#dirty) {
       this.#declarations.compact();
       this.#order = this.#solver.solve();
       this.#link();
@@ -236,18 +300,46 @@ export class Scheduler<Context = unknown> {
     this.#stale = false;
   }
 
-  // Publishes a schedule from the last solved order and each unit's run.
+  // Publishes a schedule from the last solved order and each unit's run. A
+  // stage with policies runs as one runnable, wrapped in them. Any other stage
+  // runs inline, at no cost.
   #link(): void {
     const order = this.#order;
     const list = this.#declarations.list;
-    const runnables: Runnable<Context>[] = [];
     const items: ScheduleItem<Context>[] = [];
+    const open: { runnables: Runnable<Context>[]; policy: PolicyList<Context> }[] = [];
+    let runnables: Runnable<Context>[] = [];
+    let stages: SchedulerId[] | undefined;
 
     for (let i = 0; i < order.length; i++) {
-      const definition = list[order[i]];
+      const entry = order[i];
 
-      runnables.push(definition.run);
-      items.push(definition.item);
+      if (entry >= 0) {
+        const definition = list[entry];
+
+        runnables.push(definition.run);
+        items.push(definition.item);
+        continue;
+      }
+
+      stages ??= [...this.#declarations.stages.keys()];
+
+      const policy = this.#stagePolicies.get(stages[stageOf(entry)]);
+
+      if (policy === undefined) {
+        continue;
+      }
+
+      if (isStageStart(entry)) {
+        open.push({ runnables, policy });
+        runnables = [];
+      } else {
+        const block = new Schedule(runnables);
+        const outer = open.pop()!;
+
+        runnables = outer.runnables;
+        runnables.push(applyPolicies((context) => block.run(context), outer.policy));
+      }
     }
 
     this.#schedule = new Schedule(runnables, items);

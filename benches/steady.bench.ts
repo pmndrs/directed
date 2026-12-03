@@ -34,7 +34,7 @@ group('steady state, 128 runnables @steady', () => {
     const gate = when<Counter>(() => true);
     const options: AddOptions<Counter>[] = runnables.map((_, i) => ({
       id: `job${i}`,
-      tag: 'update',
+      stage: 'update',
       after: i > 0 ? [runnables[i - 1]] : [],
       priority: i % 3,
       policy: [gate],

@@ -9,11 +9,15 @@ export class Schedule<Context = unknown, Unit = Runnable<Context>> {
   readonly #runnables: readonly Runnable<Context>[];
   readonly #units: readonly Unit[];
 
+  /**
+   * Takes the arrays as given, without copying them, and freezes the listing.
+   * Pass arrays nothing else will change.
+   */
   constructor(runnables: readonly Runnable<Context>[] = [], units?: readonly Unit[]) {
-    // The execution copy stays private and unfrozen. V8 calls through a frozen
-    // array several times slower, so only the public listing is frozen.
-    this.#runnables = runnables.slice();
-    this.#units = Object.freeze((units ?? (runnables as readonly unknown[] as Unit[])).slice());
+    // The execution array stays unfrozen. V8 calls through a frozen array
+    // several times slower, so only the public listing is frozen.
+    this.#runnables = runnables;
+    this.#units = Object.freeze(units ?? (runnables.slice() as readonly unknown[] as Unit[]));
     Object.freeze(this);
   }
 

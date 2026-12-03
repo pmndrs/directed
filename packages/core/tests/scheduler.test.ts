@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { Schedule, Scheduler, when } from '../src';
+import { Schedule, Scheduler, repeat, when } from '../src';
 
 describe('Scheduler', () => {
   let order: string[] = [];
@@ -223,13 +223,12 @@ describe('Scheduler', () => {
 
     const scheduler = new Scheduler();
 
-    scheduler.add(aFn, { tag: group1, id: 'A' });
-    scheduler.add(bFn, { tag: group2, id: 'B' });
-
     scheduler.createStage(group2, { before: group1 });
     scheduler.createStage(group3, { after: group1 });
 
-    scheduler.add(cFn, { tag: group3, id: 'C' });
+    scheduler.add(aFn, { tag: group1, id: 'A' });
+    scheduler.add(bFn, { stage: group2, id: 'B' });
+    scheduler.add(cFn, { stage: group3, id: 'C' });
     scheduler.build();
 
     scheduler.run({});
@@ -369,9 +368,9 @@ describe('Scheduler', () => {
     const scheduler = new Scheduler();
 
     scheduler.createStage(['input', 'render']);
-    scheduler.add(aFn, { tag: 'input' });
-    scheduler.add(bFn, { tag: 'render' });
-    scheduler.add(cFn, { tag: 'render', before: 'input' });
+    scheduler.add(aFn, { stage: 'input' });
+    scheduler.add(bFn, { stage: 'render' });
+    scheduler.add(cFn, { stage: 'render', before: 'input' });
 
     scheduler.run({});
 
@@ -494,9 +493,9 @@ describe('Scheduler', () => {
 
     scheduler.createStage(['input', 'physics', 'render']);
 
-    scheduler.add(aFn, { tag: 'render' });
-    scheduler.add(bFn, { tag: 'input' });
-    scheduler.add(cFn, { tag: 'physics' });
+    scheduler.add(aFn, { stage: 'render' });
+    scheduler.add(bFn, { stage: 'input' });
+    scheduler.add(cFn, { stage: 'physics' });
 
     scheduler.run({});
 
@@ -653,9 +652,9 @@ describe('Scheduler', () => {
     const root = new Scheduler();
 
     root.createStage(['input', 'physics', 'render']);
-    root.add(render, { tag: 'render' });
-    root.add(physics, { tag: 'physics' });
-    root.add(aFn, { tag: 'input' });
+    root.add(render, { stage: 'render' });
+    root.add(physics, { stage: 'physics' });
+    root.add(aFn, { stage: 'input' });
 
     root.run({});
 
@@ -738,5 +737,108 @@ describe('Scheduler', () => {
     const scheduler = new Scheduler();
 
     expect(() => scheduler.update(aFn, {})).toThrow('Unit is not in this scheduler');
+  });
+
+  test('runs a stage uninterrupted', () => {
+    const scheduler = new Scheduler();
+
+    scheduler.createStage('physics');
+    scheduler.add(aFn, { stage: 'physics' });
+    scheduler.add(bFn);
+    scheduler.add(cFn, { stage: 'physics' });
+
+    scheduler.run({});
+    expect(order).toEqual(['A', 'C', 'B']);
+  });
+
+  test('orders work against a stage member as against the whole stage', () => {
+    const scheduler = new Scheduler();
+
+    scheduler.add(aFn, { after: 'B' });
+    scheduler.createStage('physics');
+    scheduler.add(bFn, { id: 'B', stage: 'physics' });
+    scheduler.add(cFn, { stage: 'physics' });
+
+    scheduler.run({});
+    expect(order).toEqual(['B', 'C', 'A']);
+  });
+
+  test('refuses work that would have to run inside a stage it is not in', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const scheduler = new Scheduler();
+
+    scheduler.createStage('physics');
+    scheduler.add(aFn, { id: 'A', stage: 'physics' });
+    scheduler.add(bFn, { id: 'B', stage: 'physics', after: 'A' });
+    scheduler.add(cFn, { id: 'C', after: 'A', before: 'B' });
+
+    scheduler.run({});
+    expect(order).toEqual(['A', 'B']);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Unit C would close a cycle'));
+  });
+
+  test('repeats a stage as one block', () => {
+    const scheduler = new Scheduler();
+
+    scheduler.createStage('physics', { policy: repeat(() => 2) });
+    scheduler.add(aFn, { stage: 'physics' });
+    scheduler.add(bFn, { stage: 'physics' });
+    scheduler.add(cFn);
+
+    scheduler.run({});
+    expect(order).toEqual(['A', 'B', 'A', 'B', 'C']);
+  });
+
+  test('nests stages', () => {
+    const scheduler = new Scheduler();
+
+    scheduler.createStage(['update', 'render']);
+    scheduler.createStage('animation', { stage: 'update' });
+    scheduler.add(aFn, { stage: 'render' });
+    scheduler.add(bFn, { stage: 'animation' });
+    scheduler.add(cFn, { stage: 'update' });
+
+    scheduler.run({});
+    expect(order).toEqual(['B', 'C', 'A']);
+  });
+
+  test('runs every unit of a large schedule', () => {
+    const scheduler = new Scheduler();
+    let count = 0;
+
+    scheduler.add(Array.from({ length: 200 }, () => () => void count++));
+    scheduler.run({});
+
+    expect(count).toBe(200);
+  });
+
+  test('updates a stage in place', () => {
+    const scheduler = new Scheduler();
+
+    scheduler.createStage('update');
+    scheduler.createStage('render');
+    scheduler.add(aFn, { stage: 'update' });
+    scheduler.add(bFn, { stage: 'render' });
+    scheduler.run({});
+    expect(order).toEqual(['A', 'B']);
+
+    order = [];
+    scheduler.updateStage('update', { after: 'render', policy: repeat(() => 2) });
+    scheduler.run({});
+    expect(order).toEqual(['B', 'A', 'A']);
+  });
+
+  test('runs the work of a removed stage outside any stage', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const scheduler = new Scheduler();
+
+    scheduler.createStage('physics', { policy: repeat(() => 2) });
+    scheduler.add(aFn, { stage: 'physics' });
+    scheduler.add(bFn);
+    scheduler.removeStage('physics');
+    scheduler.run({});
+
+    expect(order).toEqual(['A', 'B']);
+    expect(scheduler.hasStage('physics')).toBe(false);
   });
 });

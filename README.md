@@ -103,22 +103,36 @@ Tags are created implicitly when work is tagged. They carry no ordering of their
 
 ## Stages
 
-When you want explicitly ordered groups, like a Unity-style update loop, declare stages. A stage is a tag with declared ordering, using the same before and after options as work. Its ordering binds every member, including members added later.
+A stage is an ordered block of work that runs uninterrupted, like a step of a Unity-style update loop. Work joins one with the `stage` option, and once a stage starts, nothing outside it runs until it ends.
 
 ```js
 scheduler.createStage(['input', 'update', 'render'])
 
-scheduler.add(A, { tag: 'render' })
-scheduler.add(B, { tag: 'input' })
-scheduler.add(C, { tag: 'update' })
+scheduler.add(A, { stage: 'render' })
+scheduler.add(B, { stage: 'input' })
+scheduler.add(C, { stage: 'update' })
 
 scheduler.run(state)
 // Executes with the order B -> C -> A
 ```
 
-An array declares a linear chain of stages. Options apply to the chain as a whole, so a chain can be inserted between existing stages.
+An array declares a chain. `scheduler.createStage('physics', { before: 'update' })` slots physics before update, no matter who declared update.
 
-Stages can be declared without visibility of the whole app. `scheduler.createStage('physics', { before: 'update' })` slots physics before update, no matter who declared update.
+Ordering against anything inside a stage orders against the whole stage. Work that would have to run inside a stage it is not in closes a cycle, and is refused.
+
+```js
+scheduler.add(D, { after: C })
+// D runs after all of update, not just after C
+```
+
+Stages nest, and a stage takes policies for its work as one block.
+
+```js
+scheduler.createStage('physics', { stage: 'update', policy: repeat((state) => state.fixed.steps) })
+// Every substep runs all of physics, uninterrupted
+```
+
+Tags stay open labels. Work can carry many, across stages, and ordering against a tag binds every member wherever it is.
 
 ## Priority
 
@@ -145,6 +159,13 @@ Replace a unit's options in place. Options left out are cleared, and the unit ke
 ```js
 scheduler.add(A, { after: B })
 scheduler.update(A, { after: C, priority: 1 })
+```
+
+Stages update and remove the same way. Work in a removed stage runs outside any stage until one of that name exists again.
+
+```js
+scheduler.updateStage('physics', { before: 'update', policy: repeat(steps) })
+scheduler.removeStage('physics')
 ```
 
 `useScheduler` updates in place when its options change.
@@ -187,12 +208,12 @@ scheduler.add(saveProgress, { policy: detach(console.error) })
 scheduler.add(streamAssets, { policy: exclusive(console.error) })
 ```
 
-A skipped unit counts as done, so work after it still runs. Policies read state but never write it. Advance clocks and timers with ordinary work early in the order, so every unit sees the same values for the frame. A policy covers one unit, so to repeat or guard a group, nest it in a scheduler. A policy on a nested scheduler sees the context that scheduler runs with.
+A skipped unit counts as done, so work after it still runs. Policies read state but never write it. Advance clocks and timers with ordinary work early in the order, so every unit sees the same values for the frame. A policy covers one unit, so to repeat or guard a block of work, give it to a stage or a nested scheduler. A policy on a nested scheduler sees the context that scheduler runs with.
 
-A policy is a function that receives the unit's run and the context.
+A policy takes the unit's run and returns the run to use in its place.
 
 ```js
-const when = (test) => (run, state) => (test(state) ? run(state) : undefined)
+const when = (test) => (run) => (state) => (test(state) ? run(state) : undefined)
 ```
 
 ## API

@@ -18,15 +18,15 @@ The `Scheduler` is where the domains meet. Units and constraints are declared in
 
 - **Unit**: anything added to a scheduler, either a runnable or a nested scheduler.
 - **Scheduler**: the mutable handle units are declared into. It is itself a unit, so schedulers nest. A parent orders a nested scheduler as one unit and never sees inside it.
-- **Build**: solves a scheduler and the changed schedulers nested in it.
-- **Update**: replaces a unit's options in place. The unit keeps its position in declaration order, and counts as the newest declaration for cycles. A change to only policies or context swaps the unit in without solving again.
+- **Build**: solves a scheduler and the changed schedulers nested in it. Solving is incremental: when every change lies within one stage, only that stage is solved again.
+- **Update**: replaces a unit's or a stage's options in place. It keeps its position in declaration order, and counts as the newest declaration for cycles. A change to only policies or context swaps it in without solving again.
 
 ## Order
 
 Solves declarations into a fixed sequence. Never decides whether something runs.
 
-- **Tag**: a named group, created by giving a unit membership. Ordering against a tag binds every member.
-- **Stage**: a tag with its own ordering.
+- **Tag**: an open label, created by giving work membership. Work can carry many, across stages. Ordering against a tag binds every member.
+- **Stage**: a declared, ordered block of work that runs uninterrupted. Work belongs to at most one stage, and stages nest. Ordering against anything inside a stage orders against the whole stage, so work that would have to run inside a stage it is not in is refused. Unlike a nested scheduler, its work stays visible by name.
 - **Dependency**: a before or after constraint naming a unit, id or tag in the same scheduler. One with no target is skipped until it has one.
 - **Priority**: an integer that breaks ties and nothing else. Among the units whose constraints are met, the highest priority runs first, then the one declared first. It never overrides a constraint, and it only compares within one scheduler.
 - **Refusal**: a unit or stage whose ordering would close a cycle is refused. Declarations are accepted in the order they were made, so the one that closes the cycle is refused, and the rest solve as if it had never been made. A refused unit does not run until the cycle is gone.
@@ -35,11 +35,11 @@ Solves declarations into a fixed sequence. Never decides whether something runs.
 
 Wraps a single unit's run. It decides whether the unit runs, how many times, and whether it hands the frame a promise. It never changes where the unit runs.
 
-- **Policy**: `(run, context) => void | Promise<void>`. Calls `run` zero or more times.
+- **Policy**: `(run) => run`. Takes the unit's run and returns the run to use in its place, which calls the original zero or more times.
 - **Stacking**: a list of policies applies outside in.
 - A policy reads resources but never writes them. It may keep private state, and units that share an instance share that state.
 - A skipped unit counts as done.
-- A policy covers one unit. To govern a group, nest the group in a scheduler and give the scheduler the policy.
+- Policies apply to units. A block of work is a unit only as a stage or a nested scheduler, so to govern a block, give the policy to one of those. Tags order work, they never group it for policy.
 
 ## Execution
 
